@@ -1,8 +1,7 @@
 package fr.cirad.security;
 
 import java.io.IOException;
-import java.util.Arrays;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import javax.servlet.ServletException;
@@ -13,9 +12,10 @@ import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.oauth2.core.user.OAuth2User;
@@ -56,6 +56,9 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 	@Autowired
 	private AppConfig appConfig;
 
+	@Autowired
+	private GigwaClientRegistrationRepository clientRegistrationRepository;
+
 	public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication) throws IOException, ServletException {
 		request.getSession().removeAttribute(LOGIN_ERROR_SESSION_KEY);
 		if (authentication instanceof OAuth2AuthenticationToken oauthToken) {
@@ -64,7 +67,7 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 
 			// Namespaced auth method persisted on the account, e.g. "oidc:google". Keeps OIDC providers
 			// distinct from CAS even if one is registered under the name "cas".
-			String authMethod = UserWithMethod.METHOD_OIDC_PREFIX + registrationId.toLowerCase();
+			String authMethod = UserWithMethod.METHOD_OIDC_PREFIX + registrationId.toLowerCase(Locale.ROOT);
 
 			// Stable provider-side identifier: OIDC 'sub', or the provider-specific handle for
 			// OAuth2-only services (GitHub 'login', BMS 'username').
@@ -109,31 +112,50 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 				}
 			}
 
+			List<GrantedAuthority> providerAuthorities = new ArrayList();
+			ProviderRoleService providerRoleService = clientRegistrationRepository.getRoleService(registrationId);
+			if (providerRoleService != null) {
+				try {
+					providerAuthorities = providerRoleService.getAuthorities(oauth2User);
+				} catch (org.springframework.security.access.AccessDeniedException e) {
+					SecurityContextHolder.clearContext();
+					if (subjectOwner != null) {
+						// delete the existing user because he doesn't have access to gigwa anymore
+						userDetailsService.deleteUser(subjectOwner);
+					}
+					redirectToLogin(request, response, ProviderRoleService.PROFILE_UNAVAILABLE.equals(e.getMessage())
+							? "Unable to retrieve your roles from the identity provider. Please try again later."
+							: "Your account is not authorised to access Gigwa.");
+					return;
+				}
+			}
+
 			if (subjectOwner != null) {
 				// The provider username or email may have changed.
 				if (!subjectOwner.getUsername().equalsIgnoreCase(username)) {
 					LOG.warn("OAuth2 subject '" + subject + "' belongs to account '" + subjectOwner.getUsername() + "'; resolved username '" + username + "' will be set to " + username);
 				}
-				boolean emailChanged = email != null && !email.equalsIgnoreCase(subjectOwner.getEmail());
-				boolean usernameChanged = !username.equalsIgnoreCase(subjectOwner.getUsername());
 
-				if (usernameChanged || emailChanged) {
-					//update email or username
-					try {
-						userDetailsService.saveOrUpdateUser(username, "", subjectOwner.getAuthorities(), subjectOwner.isEnabled(), authMethod, email, subject);
-					} catch (Exception ex) {
-						LOG.warn("Could not sync OAuth2 metadata for existing user '" + username + "': " + ex.getMessage());
-						redirectToLogin(request, response, ex.getMessage());
-						return;
-					}
+				//update existing user (email, username or authorities)
+				try {
+					Collection<? extends GrantedAuthority> authorities = providerAuthorities.isEmpty() ? subjectOwner.getAuthorities() : providerAuthorities;
+					userDetailsService.saveOrUpdateUser(username, "", authorities, subjectOwner.isEnabled(), authMethod, email, subject);
+				} catch (Exception ex) {
+					LOG.warn("Could not sync OAuth2 metadata for existing user '" + username + "': " + ex.getMessage());
+					redirectToLogin(request, response, ex.getMessage());
+					return;
 				}
+
 
 			} else {
 				// No account matches (method, subject): create a new one.
-				//TODO add GrantedAuthorities from OAuth2User
 				try {
-					userDetailsService.saveOrUpdateUser(username, "", new String[]{IRoleDefinition.DUMMY_EMPTY_ROLE},
+					Collection<? extends GrantedAuthority> authorities = providerAuthorities.isEmpty()
+							? List.of(new SimpleGrantedAuthority(IRoleDefinition.DUMMY_EMPTY_ROLE))
+							: providerAuthorities;
+					userDetailsService.saveOrUpdateUser(username, "", authorities,
 							true, authMethod, email, subject);
+
 				} catch (Exception ex) {
 					LOG.warn("Could not create OAuth2 user for sub " + subject + " and registry " + registrationId + ": " + ex.getMessage());
 					redirectToLogin(request, response, ex.getMessage());

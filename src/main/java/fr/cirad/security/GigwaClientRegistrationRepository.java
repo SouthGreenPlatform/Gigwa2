@@ -37,6 +37,12 @@ public class GigwaClientRegistrationRepository implements ClientRegistrationRepo
     /** Former prefix, still honoured (with a deprecation warning) for existing config.properties files. */
     private static final String LEGACY_PROVIDER_PREFIX = "oauth2config_";
 
+    private final Map<String, ProviderRoleService> roleServices = new HashMap<>();
+
+    public ProviderRoleService getRoleService(String registrationId) {
+        return roleServices.get(registrationId);
+    }
+
     @PostConstruct
     public void init() throws RestClientException, URISyntaxException {
         HashMap<String, ClientRegistration> registrations = new HashMap<>();
@@ -58,12 +64,13 @@ public class GigwaClientRegistrationRepository implements ClientRegistrationRepo
             // The registration id (map key + OAuth2 callback path segment + stored auth method) must
             // be a stable lowercase token. The name as typed is kept only for display.
             String providerName = parts[0].trim();
-            String registrationId = providerName.toLowerCase();
+            String registrationId = providerName.toLowerCase(Locale.ROOT);
             String issuerUri = parts[1].trim();
             String clientId = parts[2].trim();
             String clientSecret = parts.length >= 4 && !parts[3].isBlank() ? parts[3].trim() : null;
             String userNameAttribute = parts.length >= 5 && !parts[4].isBlank() ? parts[4].trim() : null;
             String displayName = parts.length >= 6 && !parts[5].isBlank() ? parts[5].trim() : providerName;
+            String profileUrl = parts.length >= 7 && !parts[6].isBlank() ? parts[6].trim() : null;
 
             try {
                 ClientRegistration cr = createOAuth2ClientRegistration(registrationId, issuerUri, clientId, clientSecret, userNameAttribute, displayName);
@@ -71,6 +78,12 @@ public class GigwaClientRegistrationRepository implements ClientRegistrationRepo
                 LOG.info(String.format(
                         "Registered OIDC provider '%s' (display '%s', issuer: %s, userNameAttribute: %s, scopes: %s)",
                         registrationId, displayName, issuerUri, userNameAttribute, String.join(",", cr.getScopes())));
+                if (profileUrl != null) {
+                    if ("ebs".equals(registrationId))
+                        roleServices.put(registrationId, new EbsRoleService(profileUrl));
+                    else
+                        LOG.warn("Profile URL configured for provider '" + registrationId + "' but no role service implementation exists for it: ignored");
+                }
             } catch (RuntimeException e) {
                 // Isolate a single misconfigured / unreachable provider so it does not abort application startup
                 LOG.error(String.format("Failed to register OIDC provider '%s' from issuer '%s': %s",

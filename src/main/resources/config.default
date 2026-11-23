@@ -169,12 +169,13 @@ maxDistanceMatrixSize = 1E9
 # CSV list of domains (supporting wildcards) for which IGV.js will use a proxy to access genome / track files (workaround for CORS issues)
 igvProxiedDomains = jbrowse.southgreen.fr
 
-# OIDC login providers. Each oidcProvider_<n> is: name;issuerUri;clientId;clientSecret;userNameAttr;displayName
+# OIDC login providers. Each oidcProvider_<n> is: name;issuerUri;clientId;clientSecret;userNameAttr;displayName[;profileUrl]
 #  - name is lowercased into the registration id / callback path; displayName (optional, 6th field) is what the login
 button shows and defaults to name as typed (so its case is kept)
 #  - issuerUri must expose /.well-known/openid-configuration
 #  - userNameAttr is optional (default email, setting a userNameAttribute other than "email" automatically requires the
 oauth client accept sending the "profile" scope)
+#  - profileUrl is optional (7th field) and currently used by EBS only to read Gigwa roles
 #  - callback URL to register with the provider: <enforcedWebapRootUrl>/login/oauth2/code/<name-lowercased>
 # (the former key prefix "oauth2config_" is still accepted, with a deprecation warning)
 
@@ -196,3 +197,6 @@ oauth client accept sending the "profile" scope)
 
 # Github: Configure client in https://github.com/settings/apps
 #oidcProvider_5 = github;https://github.com/login/oauth;${GITHUB_CLIENT_ID};${GITHUB_CLIENT_SECRET}
+
+# EBS: the 7th field is the profile endpoint used to read Gigwa roles
+#oidcProvider_6 = ebs;https://cognito-idp.${COGNITO_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID};${EBS_CLIENT_ID};${EBS_CLIENT_SECRET};;;profile_endpoint_url
