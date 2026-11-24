@@ -1,4 +1,4 @@
-FROM tomcat:9.0.124-jdk17-temurin-jammy
+FROM tomcat:9.0-jdk17-temurin-jammy@sha256:b7246d1c7cb9713e2b4e7332a35724a8ede65e5f253b87f2613730e128f5fe4b
 
 ENV LANG C.UTF-8
 ENV LC_ALL C.UTF-8
