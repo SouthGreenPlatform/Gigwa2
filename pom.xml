@@ -17,7 +17,7 @@
 <!-- 		ubuntu	https://download.oracle.com/java/17/latest/jdk-17_linux-x64_bin.tar.gz -->
 <!-- 		macos	https://download.oracle.com/java/17/latest/jdk-17_macos-x64_bin.tar.gz -->
 <!-- 		win		https://download.oracle.com/java/17/latest/jdk-17_windows-x64_bin.zip, needs to be converted to tar.gz by hand -->
-		<tomcat.version>9.0.113</tomcat.version>
+		<tomcat.version>9.0.124</tomcat.version>
 		<mongodb.linux.file>linux-x86_64-ubuntu1804-4.2.25</mongodb.linux.file>
 		<mongodb.windows.file>win32-x86_64-2012plus-4.2.25</mongodb.windows.file>
 		<mongodb.osx.file>macos-x86_64-4.2.25</mongodb.osx.file>
@@ -32,6 +32,21 @@
 
 	<dependencyManagement>
 		<dependencies>
+			<!-- keep every Spring Framework / Spring Security artifact (including transitive ones) on the same, latest OSS 5.x versions -->
+			<dependency>
+				<groupId>org.springframework</groupId>
+				<artifactId>spring-framework-bom</artifactId>
+				<version>5.3.39</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.springframework.security</groupId>
+				<artifactId>spring-security-bom</artifactId>
+				<version>5.8.16</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
 			<!-- override old transitive versions (spring-modules-validation, cas-client-core) to match what opencsv / POI expect, and avoid CVE-2019-10086 & CVE-2025-48734 -->
 			<dependency>
 				<groupId>commons-beanutils</groupId>
@@ -56,7 +71,7 @@
 		<dependency>
 			<groupId>org.springframework</groupId>
 			<artifactId>spring-context-support</artifactId>
-			<version>5.3.25</version>
+			<version>5.3.39</version>
 		</dependency>
 
 		<dependency>
@@ -144,7 +159,7 @@
 		<dependency>
 			<groupId>org.springframework.security</groupId>
 			<artifactId>spring-security-taglibs</artifactId>
-			<version>5.6.10</version>
+			<version>5.8.16</version>
 			<exclusions>
 				<exclusion>
 					<groupId>org.springframework</groupId>
@@ -159,7 +174,7 @@
 		<dependency>
 		    <groupId>org.springframework.security</groupId>
 		    <artifactId>spring-security-cas</artifactId>
-		    <version>5.6.10</version>
+		    <version>5.8.16</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.slf4j</groupId>
@@ -174,12 +189,12 @@
 		<dependency>
 		    <groupId>org.springframework.security</groupId>
 		    <artifactId>spring-security-oauth2-client</artifactId>
-		    <version>5.6.10</version>
+		    <version>5.8.16</version>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.security</groupId>
 			<artifactId>spring-security-oauth2-jose</artifactId>
-			<version>5.6.10</version>
+			<version>5.8.16</version>
 		</dependency>
 
 		<dependency>
@@ -278,6 +293,12 @@
 			    </exclusion>
 			</exclusions>
 		</dependency>
+		<!-- Jackson 1 mapper, used by blend4j (Galaxy) and GigwaRestController.bookmarkQuery; formerly provided transitively by Avro 1.7.7 -->
+		<dependency>
+		    <groupId>org.codehaus.jackson</groupId>
+		    <artifactId>jackson-mapper-asl</artifactId>
+		    <version>1.9.13</version>
+		</dependency>
 	</dependencies>
 	
 	<repositories>
@@ -287,7 +308,7 @@
 		</repository>
 		<repository>
 			<id>central</id>
-			<url>http://central.maven.org/maven2/</url>
+			<url>https://repo.maven.apache.org/maven2/</url>
 		</repository>
 		<repository>
 			<id>sonatype</id>
@@ -553,41 +574,41 @@
 			</plugin>
 		</plugins>
 
-		<pluginManagement>
-			<plugins>
-				<!-- This plugin's configuration is used to store Eclipse m2e settings only. It has no influence on the Maven build itself -->
-				<plugin>
-					<groupId>org.eclipse.m2e</groupId>
-					<artifactId>lifecycle-mapping</artifactId>
-					<version>1.0.0</version>
-					<configuration>
-						<lifecycleMappingMetadata>
-							<pluginExecutions>
-								<pluginExecution>
-									<pluginExecutionFilter>
-										<groupId>
-											org.apache.maven.plugins
-										</groupId>
-										<artifactId>
+<!--		<pluginManagement>-->
+<!--			<plugins>-->
+<!--				 This plugin's configuration is used to store Eclipse m2e settings only. It has no influence on the Maven build itself -->
+<!--				<plugin>-->
+<!--					<groupId>org.eclipse.m2e</groupId>-->
+<!--					<artifactId>lifecycle-mapping</artifactId>-->
+<!--					<version>1.0.0</version>-->
+<!--					<configuration>-->
+<!--						<lifecycleMappingMetadata>-->
+<!--							<pluginExecutions>-->
+<!--								<pluginExecution>-->
+<!--									<pluginExecutionFilter>-->
+<!--										<groupId>-->
+<!--											org.apache.maven.plugins-->
+<!--										</groupId>-->
+<!--										<artifactId>-->
 												
-										</artifactId>
-										<versionRange>
-											[3.0.0,)
-										</versionRange>
-										<goals>
-											<goal>clean</goal>
-										</goals>
-									</pluginExecutionFilter>
-									<action>
-										<ignore></ignore>
-									</action>
-								</pluginExecution>
-							</pluginExecutions>
-						</lifecycleMappingMetadata>
-					</configuration>
-				</plugin>
-			</plugins>
-		</pluginManagement>
+<!--										</artifactId>-->
+<!--										<versionRange>-->
+<!--											[3.0.0,)-->
+<!--										</versionRange>-->
+<!--										<goals>-->
+<!--											<goal>clean</goal>-->
+<!--										</goals>-->
+<!--									</pluginExecutionFilter>-->
+<!--									<action>-->
+<!--										<ignore></ignore>-->
+<!--									</action>-->
+<!--								</pluginExecution>-->
+<!--							</pluginExecutions>-->
+<!--						</lifecycleMappingMetadata>-->
+<!--					</configuration>-->
+<!--				</plugin>-->
+<!--			</plugins>-->
+<!--		</pluginManagement>-->
 	</build>
 
 	<profiles>

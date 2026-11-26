@@ -2,7 +2,7 @@
 
 # Variables
 project_version="2.13.1-RELEASE"
-tomcat_version="9.0.113"
+tomcat_version="9.0.124"
 mongodb_linux_file="linux-x86_64-ubuntu1804-4.2.25"
 path_to_ubuntu_jre="zulu17.40.19-ca-jre17.0.6-linux_x64.tar.gz"
 
@@ -43,7 +43,7 @@ curl -o  sample.vcf "https://raw.githubusercontent.com/SouthGreenPlatform/Gigwa2
 mv sample.vcf ${bundle_dir_ubuntu}/vcf/sample.vcf
 
 # Create setenv scripts for Tomcat
-echo -e "LC_ALL=\nexport CATALINA_OPTS=\"\$CATALINA_OPTS -Xms512m -Xmx2048m\"\nexport JAVA_OPTS=\"\$JAVA_OPTS -Dlog4j2.formatMsgNoLookups=true\"" > ${bundle_dir_ubuntu}/tomcat/bin/setenv.sh
+echo -e "LC_ALL=\nexport CATALINA_OPTS=\"\$CATALINA_OPTS -Xms512m -Xmx2048m\"\nexport JAVA_OPTS=\"\$JAVA_OPTS -Dlog4j2.formatMsgNoLookups=true -Dorg.apache.catalina.session.StandardSession.ACTIVITY_CHECK=true\"" > ${bundle_dir_ubuntu}/tomcat/bin/setenv.sh
 
 # Copy additional files to bundles
 cd ${bundle_dir_ubuntu}

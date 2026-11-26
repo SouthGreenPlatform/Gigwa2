@@ -1,6 +1,6 @@
 # Variables
 $project_version = "2.13.1-RELEASE"
-$tomcat_version = "9.0.113"
+$tomcat_version = "9.0.124"
 $mongodb_windows_file = "win32-x86_64-2012plus-4.2.25"
 $path_to_windows_jre = "zulu17.40.19-ca-jre17.0.6-win_x64"
 
@@ -45,7 +45,7 @@ Invoke-WebRequest -Uri $rawUrl -OutFile "${bundle_dir_win}\vcf\sample.vcf"
 
 # Create setenv scripts for Tomcat
 Set-Content -Path "${bundle_dir_win}\tomcat\bin\setenv.bat" -Value 'set "JAVA_OPTS=%JAVA_OPTS% -Xms512m -Xmx2048m"'
-Add-Content -Path "${bundle_dir_win}\tomcat\bin\setenv.bat" -Value 'set "JAVA_OPTS=%JAVA_OPTS% -Dlog4j2.formatMsgNoLookups=true"'
+Add-Content -Path "${bundle_dir_win}\tomcat\bin\setenv.bat" -Value 'set "JAVA_OPTS=%JAVA_OPTS% -Dlog4j2.formatMsgNoLookups=true -Dorg.apache.catalina.session.StandardSession.ACTIVITY_CHECK=true"'
 
 # Copy additional files to bundles
 Set-Location -Path $bundle_dir_win
