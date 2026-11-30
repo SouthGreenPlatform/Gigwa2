@@ -1,5 +1,6 @@
 package fr.cirad.security;
 
+import fr.cirad.security.ebs.EbsRoleService;
 import fr.cirad.tools.AppConfig;
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
