@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # Variables
-project_version="2.10-RELEASE"
-tomcat_version="9.0.64"
+project_version="2.13.1-RELEASE"
+tomcat_version="9.0.124"
 mongodb_osx_file="macos-x86_64-4.2.25"
 path_to_osx_jre="zulu17.40.19-ca-jre17.0.6-macosx_x64.tar.gz"
 
@@ -43,7 +43,7 @@ curl -o  sample.vcf "https://raw.githubusercontent.com/SouthGreenPlatform/Gigwa2
 mv sample.vcf ${bundle_dir_osx}/vcf/sample.vcf
 
 # Create setenv scripts for Tomcat
-echo -e "export CATALINA_OPTS=\"\$CATALINA_OPTS -Xms512m -Xmx2048m\"\nexport JAVA_OPTS=\"\$JAVA_OPTS -Dlog4j2.formatMsgNoLookups=true\"" > ${bundle_dir_osx}/tomcat/bin/setenv.sh
+echo -e "export CATALINA_OPTS=\"\$CATALINA_OPTS -Xms512m -Xmx2048m\"\nexport JAVA_OPTS=\"\$JAVA_OPTS -Dlog4j2.formatMsgNoLookups=true -Dorg.apache.catalina.session.StandardSession.ACTIVITY_CHECK=true\"" > ${bundle_dir_osx}/tomcat/bin/setenv.sh
 
 # Copy additional files to bundles
 cd ${bundle_dir_osx}

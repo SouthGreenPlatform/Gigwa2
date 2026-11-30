@@ -57,6 +57,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import fr.cirad.mgdb.model.mongo.maintypes.GenotypingSample;
@@ -68,6 +69,7 @@ import fr.cirad.model.GigwaSearchReferencesRequest;
 import fr.cirad.model.MgdbSearchVariantsRequest;
 import fr.cirad.model.GigwaSearchVariantsResponse;
 import fr.cirad.security.base.IRoleDefinition;
+import fr.cirad.tools.mgdb.GenotypingDataQueryBuilder;
 import fr.cirad.tools.AlphaNumericComparator;
 import fr.cirad.tools.Helper;
 import fr.cirad.tools.mongo.MongoTemplateManager;
@@ -133,7 +135,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 401, message = "Access forbidden")
     })
 	@RequestMapping(value = BASE_URL + REFERENCES + "/{id:.+}" + BASES, method = RequestMethod.POST, consumes = "application/json", produces = "application/json")
-    public ListReferenceBasesResponse getReferenceBases(HttpServletRequest request, HttpServletResponse response, @PathVariable String id, @RequestBody ListReferenceBasesRequest listReferenceBasesRequest) throws IOException {
+    public ListReferenceBasesResponse getReferenceBases(HttpServletRequest request, HttpServletResponse response, @PathVariable String id, @RequestBody ListReferenceBasesRequest listReferenceBasesRequest) throws IOException, AvroRemoteException {
 
         String token = tokenManager.readToken(request);
         try
@@ -167,7 +169,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 404, message = "no CallSet with this ID")
     })
 	@RequestMapping(value = BASE_URL + CALLSETS + "/{id:.+}", method = RequestMethod.GET, produces = "application/json")
-    public CallSet getCallSet(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException {
+    public CallSet getCallSet(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException, AvroRemoteException {
 
         String token = tokenManager.readToken(request);
         try
@@ -204,7 +206,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 404, message = "no VariantSet with this ID")
     })
 	@RequestMapping(value = BASE_URL + VARIANTSETS + "/{id:.+}", method = RequestMethod.GET, produces = "application/json")
-    public VariantSet getVariantSet(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException {
+    public VariantSet getVariantSet(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException, AvroRemoteException {
 
         String token = tokenManager.readToken(request);
         try
@@ -243,7 +245,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 404, message = "no Variant with this ID")
     })
 	@RequestMapping(value = BASE_URL + VARIANTS + "/{id:.+}", method = RequestMethod.GET, produces = "application/json")
-    public Variant getVariant(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException, NumberFormatException, ObjectNotFoundException {
+    public Variant getVariant(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException, NumberFormatException, ObjectNotFoundException, AvroRemoteException {
         String indHeader = request.getHeader("ind");
     	Map<String, Object> body = new HashMap<>() {{put("callSetIds", indHeader == null || indHeader.length() == 0 ? new ArrayList<String>() : Helper.split(indHeader, ";")); }};
     	return getVariantByPost(request, response, id, body);
@@ -266,8 +268,12 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 404, message = "no Variant with this ID")
     })
     @RequestMapping(value = BASE_URL + VARIANTS + "/{id:.+}", method = RequestMethod.POST, produces = "application/json")
-    public Variant getVariantByPost(HttpServletRequest request, HttpServletResponse response, @PathVariable String id, @RequestBody Map<String, Object> body) throws IOException, NumberFormatException, ObjectNotFoundException {
+    public Variant getVariantByPost(HttpServletRequest request, HttpServletResponse response, @PathVariable String id, @RequestBody Map<String, Object> body) throws IOException, NumberFormatException, ObjectNotFoundException, AvroRemoteException {
        	String[] info = id.split(Helper.ID_SEPARATOR);
+       	if (info.length < 2 || (info.length > 2 && !info[2].matches("\\d{1,9}"))) {
+       		build400Response(response, "Malformed variant ID: expected <module>" + Helper.ID_SEPARATOR + "<variantId>, optionally followed by " + Helper.ID_SEPARATOR + "<projectId> and " + Helper.ID_SEPARATOR + "<run>");
+       		return null;
+       	}
 		Authentication auth = tokenManager.getAuthenticationFromToken(tokenManager.readToken(request));
 		
 		List<Integer> allowedProjects = new ArrayList<>();
@@ -275,7 +281,7 @@ public class Ga4ghRestController extends ControllerInterface {
 			allowedProjects.addAll(MgdbDao.getUserReadableProjectsIds(tokenManager, auth == null ? null : auth.getAuthorities(), info[0], true));
 		} catch (ObjectNotFoundException e) {}	// user may not be allowed to see any project
 		
-		int nProjId = Integer.parseInt(info[2]);
+		Integer nProjId = info.length > 2 ? Integer.parseInt(info[2]) : null;	// the project is optional
 		List<Integer> targetProjects = info.length > 2 ? Arrays.asList(nProjId) : allowedProjects;
 		
 		Collection<Integer> projectsToSearchIn = CollectionUtils.intersection(targetProjects, allowedProjects);
@@ -338,7 +344,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 404, message = "no Reference with this ID")
     })
 	@RequestMapping(value = BASE_URL + REFERENCES + "/{id:.+}", method = RequestMethod.GET, produces = "application/json")
-    public Reference getReference(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException {
+    public Reference getReference(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws IOException, AvroRemoteException {
 
         String token = tokenManager.readToken(request);
         try
@@ -375,7 +381,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 404, message = "no ReferenceSet with this ID")
     })
 	@RequestMapping(value = BASE_URL + REFERENCESETS + "/{id:.+}", method = RequestMethod.GET, produces = "application/json")
-    public ReferenceSet getReferenceSet(HttpServletResponse response, @PathVariable String id, HttpServletRequest request) throws IOException {
+    public ReferenceSet getReferenceSet(HttpServletResponse response, @PathVariable String id, HttpServletRequest request) throws IOException, AvroRemoteException {
 
         String token = tokenManager.readToken(request);
         try
@@ -464,7 +470,7 @@ public class Ga4ghRestController extends ControllerInterface {
 	            }
 
 	            // create a callSet for each item in the list
-	            List<String> indList = new ArrayList() {{ addAll(sampleMap.keySet()); }};
+	            List<String> indList = new ArrayList<>() {{ addAll(sampleMap.keySet()); }};
 	            for (int i = start; i < end; i++) {
 	                final GenotypingSample sample = sampleMap.get(indList.get(i));
 	                CallSet.Builder csb = CallSet.newBuilder().setId(Helper.createId(module, info[1], sample.getId())).setName("" + sample.getId() /* FIXME: should be name?*/).setVariantSetIds(Arrays.asList(callSetsRequest.getVariantSetId())).setSampleId(""/*Helper.createId(module, info[1], sample.getId(), sample.getId())*/);
@@ -509,14 +515,17 @@ public class Ga4ghRestController extends ControllerInterface {
     })
 	@RequestMapping(value = BASE_URL + REFERENCESETS_SEARCH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
     public SearchReferenceSetsResponse searchReferenceSets(HttpServletRequest request, @RequestBody SearchReferenceSetsRequest referenceSetsRequest) throws AvroRemoteException {
-
         SearchReferenceSetsResponse response = service.searchReferenceSets(referenceSetsRequest);
         String token = tokenManager.readToken(request);
         List<ReferenceSet> listRef = new ArrayList<>();
-        Collection<String> allowedModules = request.getHeader("Writable") != null ? tokenManager.listWritableDBs(token) : tokenManager.listReadableDBs(token);
+        Collection<String> writableModules = request.getHeader("Writable") != null ? tokenManager.listWritableDBs(token) : null;
         for (ReferenceSet referenceSet : response.getReferenceSets())
-            if (allowedModules.contains(referenceSet.getName()))
-                listRef.add(referenceSet);	// only keep allowed modules
+            try {
+                // only keep allowed modules: as for BrAPI programs / trials, a hidden module is only listed when the token grants access to it
+                if (writableModules != null ? writableModules.contains(referenceSet.getName()) : tokenManager.canUserListDB(token, referenceSet.getName()))
+                    listRef.add(referenceSet);
+            }
+            catch (ObjectNotFoundException ignored) {}	// module no longer connected
         Collections.sort(listRef, new AlphaNumericComparator<ReferenceSet>());
         response.setReferenceSets(listRef);
         return response;
@@ -530,23 +539,43 @@ public class Ga4ghRestController extends ControllerInterface {
      * @return SearchReferencesResponse in JSON format
      * @throws IOException 
      */
-    @ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = "searchReferences", notes = "get a list of Reference matching values from SearchReferencesRequest. ")
+    @ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = "searchReferences", notes = "get a list of Reference matching values from SearchReferencesRequest. Requires referenceSetId (lists contigs of the whole database) and/or variantSetId (lists contigs of the given project(s)). No reference is returned if both are provided but point to different databases. ")
     @ApiResponses(value = {
         @ApiResponse(code = 200, message = "Success", response = SearchReferencesResponse.class),
+        @ApiResponse(code = 400, message = "Neither referenceSetId nor variantSetId provided, or invalid variantSetId"),
         @ApiResponse(code = 401, message = "Access forbidden")
     })
 	@RequestMapping(value = BASE_URL + REFERENCES_SEARCH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-    public SearchReferencesResponse searchReferences(HttpServletRequest request, HttpServletResponse response, @RequestBody GigwaSearchReferencesRequest referencesRequest) throws IOException {
+    public SearchReferencesResponse searchReferences(HttpServletRequest request, HttpServletResponse response, @RequestBody GigwaSearchReferencesRequest referencesRequest) throws IOException, AvroRemoteException {
         String token = tokenManager.readToken(request);
-        String id = referencesRequest.getReferenceSetId();
-        if (id == null) {
-            build400Response(response, "Parameter referenceSetId is required");
+        String referenceSetId = referencesRequest.getReferenceSetId(), variantSetId = referencesRequest.getVariantSetId();
+        if (referenceSetId != null && referenceSetId.isBlank())
+        	referenceSetId = null;
+        if (variantSetId != null && (variantSetId.isBlank() || "-1".equals(variantSetId)))	// -1 is GigwaSearchReferencesRequest's default value
+        	variantSetId = null;
+        if (referenceSetId == null && variantSetId == null) {
+            build400Response(response, "Either referenceSetId or variantSetId is required");
             return null;
         }
-        
+        referencesRequest.setReferenceSetId(referenceSetId);
+        referencesRequest.setVariantSetId(variantSetId);
+
+        String sModule = referenceSetId == null ? null : referenceSetId.split(Helper.ID_SEPARATOR)[0];
+        if (variantSetId != null)
+	        try {
+	        	String[] info = Helper.extractModuleAndProjectIDsFromVariantSetIds(variantSetId);
+	        	for (String projId : info[1].split(","))
+	        		Integer.parseInt(projId);
+	        	sModule = info[0];	// the database that will actually be queried
+	        }
+	        catch (Exception e) {	// malformed ID, or IDs spanning several databases
+	            build400Response(response, "Invalid variantSetId: expected comma-separated <module>" + Helper.ID_SEPARATOR + "<projectId> values from a single database");
+	            return null;
+	        }
+
         try
         {
-	        if (tokenManager.canUserReadDB(token, id.split(Helper.ID_SEPARATOR)[0]))
+	        if (tokenManager.canUserReadDB(token, sModule))
 	            return service.searchReferences(referencesRequest);
 	        else {
 	            buildForbiddenAccessResponse(token, response);
@@ -572,7 +601,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 401, message = "Access forbidden")
     })
 	@RequestMapping(value = BASE_URL + VARIANTSETS_SEARCH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-    public SearchVariantSetsResponse searchVariantSets(HttpServletRequest request, HttpServletResponse response, @RequestBody SearchVariantSetsRequest variantSetsRequest) throws IOException {
+    public SearchVariantSetsResponse searchVariantSets(HttpServletRequest request, HttpServletResponse response, @RequestBody SearchVariantSetsRequest variantSetsRequest) throws IOException, AvroRemoteException {
         String token = tokenManager.readToken(request);
         boolean fWillingToWrite = request.getHeader("Writable") != null;
         if (variantSetsRequest.getDatasetId() == null) {
@@ -619,7 +648,7 @@ public class Ga4ghRestController extends ControllerInterface {
         @ApiResponse(code = 401, message = "Access forbidden")
     })
     @RequestMapping(value = BASE_URL + VARIANTS_SEARCH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-    public GigwaSearchVariantsResponse searchVariants(HttpServletRequest request, HttpServletResponse response, @RequestBody MgdbSearchVariantsRequest gsvr) throws IOException {
+    public GigwaSearchVariantsResponse searchVariants(HttpServletRequest request, HttpServletResponse response, @RequestBody MgdbSearchVariantsRequest gsvr) throws IOException, AvroRemoteException {
 
         String token = tokenManager.readToken(request);
         String id = gsvr.getVariantSetId();
@@ -630,6 +659,13 @@ public class Ga4ghRestController extends ControllerInterface {
         if (gsvr.getCallSetIds() == null) {
             build400Response(response, "Parameter callSetIds is required");
             return null;
+        }
+        for (int g = 0; g < gsvr.getNumberGroups(); g++) {
+            String gtPattern = gsvr.getGtPattern(g);
+            if (gtPattern != null && !GenotypingDataQueryBuilder.getGenotypePatternToQueryMap().containsKey(gtPattern)) {
+                build400Response(response, "Unsupported genotype pattern: " + gtPattern);
+                return null;
+            }
         }
         try
         {
@@ -650,28 +686,33 @@ public class Ga4ghRestController extends ControllerInterface {
         }
     }
 
-    /**
-     * Get functional annotation of a variant from its ID, supports only VCF 4.2 annotation system (ANN)
-     *
-     * @param request
-     * @param id of the variant
-     * @return Variant Annotation
-     * @throws Exception 
-     */
-    @ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = "getVariantAnnotationById", notes = "get a VariantAnnotation from its ID. ")
-    @ApiResponses(value = {
-        @ApiResponse(code = 200, message = "Success", response = VariantAnnotation.class),
-        @ApiResponse(code = 401, message = "Access forbidden"),
-        @ApiResponse(code = 404, message = "no VariantAnnotation with this ID")
-    })
+    @ApiOperation(
+	    authorizations = { @Authorization(value = "AuthorizationToken") },
+	    value = "getVariantAnnotationById",
+	    notes = "Get a VariantAnnotation from its ID."
+	)
+	@ApiResponses(value = {
+	    @ApiResponse(code = 200, message = "Success", response = VariantAnnotation.class),
+	    @ApiResponse(code = 401, message = "Access forbidden"),
+	    @ApiResponse(code = 404, message = "No VariantAnnotation with this ID")
+	})
 	@RequestMapping(value = BASE_URL + VARIANT_ANNOTATION + "/{id}", method = RequestMethod.GET, produces = "application/json")
-    public VariantAnnotation getVariantAnnotationById(HttpServletRequest request, HttpServletResponse response, @PathVariable String id) throws Exception {
-
+	public VariantAnnotation getVariantAnnotationById(HttpServletRequest request, HttpServletResponse response, @PathVariable String id, @RequestParam(required = false, name = "projects") String projects) throws Exception {
+		if (projects != null && !projects.isBlank()) {
+			String module = id.split(Helper.ID_SEPARATOR)[0];
+			for (String projectId : projects.split(",")) {
+				String[] info = Helper.getInfoFromId(projectId, 2);
+				if (info == null || !info[0].equals(module) || !info[1].matches("\\d{1,9}")) {
+					build400Response(response, "Invalid project ID: " + projectId + " (expected " + module + Helper.ID_SEPARATOR + "<projectId>)");
+					return null;
+				}
+			}
+		}
         String token = tokenManager.readToken(request);
         try
         {
 	        if (tokenManager.canUserReadDB(token, id.split(Helper.ID_SEPARATOR)[0])) {
-	            VariantAnnotation varAnn = service.getVariantAnnotation(id);
+	            VariantAnnotation varAnn = service.getVariantAnnotation(id, projects);
 	            if (varAnn == null)
 	                build404Response(response);
 	            return varAnn;
@@ -688,11 +729,13 @@ public class Ga4ghRestController extends ControllerInterface {
     public void build400Response(HttpServletResponse resp, String message) throws IOException
     {
     	resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+    	resp.setContentType("text/plain;charset=UTF-8");
     	resp.getWriter().write(message);
     }
       
     public void buildForbiddenAccessResponse(String token, HttpServletResponse resp) throws IOException
     {
+    	resp.setContentType("text/plain;charset=UTF-8");
     	if (token == null || tokenManager.getAuthenticationFromToken(token) == null)
     	{
 	    	resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -708,6 +751,7 @@ public class Ga4ghRestController extends ControllerInterface {
     public void build404Response(HttpServletResponse resp) throws IOException
     {
     	resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
+    	resp.setContentType("text/plain;charset=UTF-8");
     	resp.getWriter().write("This resource does not exist");
     }
 }

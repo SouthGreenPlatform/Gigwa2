@@ -20,13 +20,11 @@
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <%@ taglib prefix="sec" uri="http://www.springframework.org/security/tags" %>
 <%
-	java.util.Properties prop = new java.util.Properties();
-	prop.load(getServletContext().getResourceAsStream("/META-INF/MANIFEST.MF"));
-	String appVersion = prop.getProperty("Implementation-version");
-	String[] splittedAppVersion = appVersion == null ? new String[] {""} : appVersion.split("-");
+	String appVersion = fr.cirad.configuration.SwaggerConfig.getGigwaVersion();
+	String[] splitAppVersion = appVersion == null ? new String[] {""} : appVersion.split("-");
 %>
-<c:set var="appVersionNumber" value='<%= splittedAppVersion[0] %>' />
-<c:set var="appVersionType" value='<%= splittedAppVersion.length > 1 ? splittedAppVersion[1] : "" %>' />
+<c:set var="appVersionNumber" value='<%= splitAppVersion[0] %>' />
+<c:set var="appVersionType" value='<%= splitAppVersion.length > 1 ? splitAppVersion[1] : "" %>' />
 <c:set var="supervisorRoleSuffix" value='<%= "$" + IRoleDefinition.ROLE_DB_SUPERVISOR %>' />
 <c:set var="loggedUser" value="<%=SecurityContextHolder.getContext().getAuthentication().getPrincipal()%>" />
 <c:set var='dbCreatorRole' value='<%= IRoleDefinition.ROLE_DB_CREATOR %>' />
@@ -37,7 +35,7 @@
 <html>
     <head>
         <meta charset="utf-8">
-		<title>Gigwa <%= appVersion == null ? "" : ("v" + appVersion)%></title>
+		<title>Gigwa <%= appVersion == null ? "" : appVersion %></title>
         <link rel="shortcut icon" href="images/favicon.png" type="image/x-icon" /> 
         <link type="text/css" rel="stylesheet" href="css/bootstrap-select.min.css "> 
 		<link type="text/css" rel="stylesheet" href="css/bootstrap.min.css">
@@ -268,7 +266,9 @@
 														<div><u>PLINK format:</u> .ped + .map</div>
 			                                            <div><u>Intertek format:</u> .intertek</div>
 														<div><u>Flapjack format:</u> .genotype + .map</div>
-														<div><u>DArTseq format:</u> .dart</div>
+														<div><u>DArTseq format:</u> .dart (+ optional .dartcounts)</div>
+														<div><u>EBS-DArTag format:</u> .ebsdtg</div>
+														<div><u>Agriplex format:</u> .xlsx</div>
 														<div class='mappingFileDesc text-red' style="display:none;"><u>Sample-individual tabulated mapping file:</u> .tsv or .csv</div>
 													</div>
 		       									</div>

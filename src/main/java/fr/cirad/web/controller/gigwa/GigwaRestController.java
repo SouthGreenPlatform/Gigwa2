@@ -23,8 +23,10 @@ import java.io.InputStream;
 import java.io.Serializable;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.MalformedParametersException;
 import java.lang.reflect.Modifier;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.MalformedURLException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -60,16 +62,22 @@ import javax.ejb.ObjectNotFoundException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
+import javax.validation.Valid;
 
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.apache.avro.AvroRemoteException;
 import org.apache.commons.fileupload.disk.DiskFileItem;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.lang.StringUtils;
-import org.apache.commons.lang.exception.ExceptionUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.log4j.Logger;
+import org.brapi.v2.api.AllelematrixApiController;
 import org.brapi.v2.api.ServerinfoApi;
+import org.brapi.v2.model.*;
 import org.codehaus.jackson.map.ObjectMapper;
 import org.codehaus.jackson.node.ObjectNode;
 import org.ga4gh.methods.SearchReferenceSetsRequest;
@@ -84,6 +92,8 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -93,17 +103,11 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseBody;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.commons.CommonsMultipartFile;
 import org.springframework.web.multipart.commons.CommonsMultipartResolver;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.ModelAndView;
 
 import com.github.jmchilton.blend4j.galaxy.GalaxyInstance;
@@ -119,7 +123,9 @@ import fr.cirad.io.brapi.BrapiService;
 import fr.cirad.manager.IModuleManager;
 import fr.cirad.manager.ImportProcess;
 import fr.cirad.mgdb.annotation.AnnotationControllerInterface;
+import fr.cirad.mgdb.importing.AgriplexImport;
 import fr.cirad.mgdb.importing.BrapiImport;
+import fr.cirad.mgdb.importing.DArTagImport;
 import fr.cirad.mgdb.importing.DartImport;
 import fr.cirad.mgdb.importing.FlapjackImport;
 import fr.cirad.mgdb.importing.HapMapImport;
@@ -129,6 +135,7 @@ import fr.cirad.mgdb.importing.PlinkImport;
 import fr.cirad.mgdb.importing.SequenceImport;
 import fr.cirad.mgdb.importing.VcfImport;
 import fr.cirad.mgdb.importing.base.AbstractGenotypeImport;
+import fr.cirad.mgdb.importing.parameters.DartImportParameters;
 import fr.cirad.mgdb.importing.parameters.FileImportParameters;
 import fr.cirad.mgdb.importing.parameters.FlapjackImportParameters;
 import fr.cirad.mgdb.importing.parameters.PlinkImportParameters;
@@ -146,7 +153,7 @@ import fr.cirad.mgdb.model.mongodao.MgdbDao;
 import fr.cirad.mgdb.service.GigwaGa4ghServiceImpl;
 import fr.cirad.mgdb.service.VisualizationService;
 import fr.cirad.model.GigwaSearchVariantsExportRequest;
-import fr.cirad.model.MgdbDensityRequest;
+import fr.cirad.model.MgdbChartRequest;
 import fr.cirad.model.MgdbSearchVariantsRequest;
 import fr.cirad.model.MgdbVcfFieldPlotRequest;
 import fr.cirad.model.UserInfo;
@@ -208,6 +215,8 @@ public class GigwaRestController extends ControllerInterface {
 	
 	@Autowired private PasswordResetService passwordResetService;
 
+	@Autowired private AllelematrixApiController allelematrixApiController;
+
 	/**
 	 * The Constant LOG.
 	 */
@@ -243,6 +252,7 @@ public class GigwaRestController extends ControllerInterface {
 	static public final String FST_DATA_PATH = "/fstData";
 	static public final String TAJIMAD_DATA_PATH = "/tajimaDData";
 	static public final String MAF_DATA_PATH = "/mafData";
+	static public final String MISSING_DATA_PATH = "/missingData";
 	static public final String HETZ_DATA_PATH = "/heterozygosityData";
 	static public final String IGV_DATA_PATH = "/igvData";
 	static public final String IGV_GENOME_CONFIG_PATH = "/igvGenomeConfig";
@@ -278,6 +288,9 @@ public class GigwaRestController extends ControllerInterface {
 	static final public String snpclustEditionURL = "/snpclustEditionURL";
 	static public final String MANDATORY_MD_FIELDS = "/mandatoryMetadata";
 	static public final String ANNOTATION_TOOLS = "/annotationTools";
+	static public final String CONFIG_PARAM_URL = "/configParams";
+
+	static public final String GENOTYPE_MATRIX = "/search/genotypes";
 	
 	/**
 	 * get a unique processID
@@ -725,7 +738,7 @@ public class GigwaRestController extends ControllerInterface {
 			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
 	@ApiIgnore
 	@RequestMapping(value = BASE_URL + DENSITY_DATA_PATH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-	public Map<Long, Long> getDensityData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbDensityRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
+	public Map<Long, Long> getDensityData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
 		String[] info = gdr.getVariantSetId().split(Helper.ID_SEPARATOR);
 		String token = progressToken != null ? progressToken : tokenManager.readToken(request);
 		try {
@@ -757,7 +770,7 @@ public class GigwaRestController extends ControllerInterface {
 			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
 	@ApiIgnore
 	@RequestMapping(value = BASE_URL + FST_DATA_PATH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-	public Map<Long, Double> getFstData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbDensityRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
+	public Map<Long, Double> getFstData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
 		String[] info = gdr.getVariantSetId().split(Helper.ID_SEPARATOR);
 		String token = progressToken != null ? progressToken : tokenManager.readToken(request);
 		try {
@@ -789,7 +802,7 @@ public class GigwaRestController extends ControllerInterface {
 			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
 	@ApiIgnore
 	@RequestMapping(value = BASE_URL + TAJIMAD_DATA_PATH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-	public List<Map<Long, Double>> getTajimaDData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbDensityRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
+	public List<Map<Long, Double>> getTajimaDData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
 		String[] info = gdr.getVariantSetId().split(Helper.ID_SEPARATOR);
 		String token = progressToken != null ? progressToken : tokenManager.readToken(request);
 		try {
@@ -821,13 +834,45 @@ public class GigwaRestController extends ControllerInterface {
 			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
 	@ApiIgnore
 	@RequestMapping(value = BASE_URL + MAF_DATA_PATH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-	public Map<Long, Float> getMafData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbDensityRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
+	public Map<Long, Float> getMafData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
 		String[] info = gdr.getVariantSetId().split(Helper.ID_SEPARATOR);
 		String token = progressToken != null ? progressToken : tokenManager.readToken(request);
 		try {
 			if (tokenManager.canUserReadDB(token, info[0])) {
 				gdr.setRequest(request);
 				return vizService.selectionMaf(gdr, token, "true".equalsIgnoreCase(request.getHeader("workWithSamples")));
+			} else {
+				build403Response(resp);
+				return null;
+			}
+		} catch (ObjectNotFoundException e) {
+			build404Response(resp);
+			return null;
+		}
+	}
+	
+	/**
+	 * get Missing data
+	 *
+	 * @param request
+	 * @param resp
+	 * @param gdr
+	 * @return Map<Long, Float> containing density data in JSON format
+	 * @throws Exception
+	 */
+	@ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = MISSING_DATA_PATH, notes = "get missing data from selected variants")
+	@ApiResponses(value = { @ApiResponse(code = 200, message = "Success"),
+			@ApiResponse(code = 400, message = "wrong parameters"),
+			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
+	@ApiIgnore
+	@RequestMapping(value = BASE_URL + MISSING_DATA_PATH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
+	public Map<Long, Float> getMissingData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
+		String[] info = gdr.getVariantSetId().split(Helper.ID_SEPARATOR);
+		String token = progressToken != null ? progressToken : tokenManager.readToken(request);
+		try {
+			if (tokenManager.canUserReadDB(token, info[0])) {
+				gdr.setRequest(request);
+				return vizService.selectionMissingData(gdr, token, "true".equalsIgnoreCase(request.getHeader("workWithSamples")));
 			} else {
 				build403Response(resp);
 				return null;
@@ -853,7 +898,7 @@ public class GigwaRestController extends ControllerInterface {
 			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
 	@ApiIgnore
 	@RequestMapping(value = BASE_URL + HETZ_DATA_PATH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
-	public Map<Long, Float> getHeterozygosityData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbDensityRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
+	public Map<Long, Float> getHeterozygosityData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
 		String[] info = gdr.getVariantSetId().split(Helper.ID_SEPARATOR);
 		String token = progressToken != null ? progressToken : tokenManager.readToken(request);
 		try {
@@ -884,7 +929,7 @@ public class GigwaRestController extends ControllerInterface {
 			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
 	@ApiIgnore
 	@RequestMapping(value = BASE_URL + IGV_DATA_PATH, method = RequestMethod.POST, consumes = "application/json")
-    public void getSelectionIgvData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbDensityRequest gr) throws Exception {
+    public void getSelectionIgvData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gr) throws Exception {
 		String token = tokenManager.readToken(request);
     	String info[] = Helper.extractModuleAndProjectIDsFromVariantSetIds(gr.getVariantSetId());
         if (!tokenManager.canUserReadDB(token, info[0])) {
@@ -1302,13 +1347,13 @@ public class GigwaRestController extends ControllerInterface {
                 boolean fFlapjackFormat = false;
                 HashMap<Integer, String> columnLabels = null;
                 Integer extRefSrcColumn = null, idColumn = null;
-                Map<String, Boolean /* whether or not it requires non-blank values*/> mandatoryFields = appConfig.getMandatoryMetadataFields(sModule, "Sample".equals(metadataType)).keySet().stream() .collect(Collectors.toMap(s -> s.startsWith("*") ? s.substring(1) : s, s -> s.startsWith("*")));
+                Map<String, Boolean /* whether or not it requires non-blank values*/> mandatoryFields = appConfig.getMandatoryMetadataFields(sModule, "sample".equals(metadataType)).keySet().stream() .collect(Collectors.toMap(s -> s.startsWith("*") ? s.substring(1) : s, s -> s.startsWith("*")));
                 HashSet<Integer> colIndicesRequiringData = new HashSet<>();
 
                 while (scanner.hasNextLine()) {
                     String sLine = scanner.nextLine();
                     String sCleanLine = sLine.replaceAll("\\s+", "");
-                    if (sLine.isEmpty() || sCleanLine.startsWith("#")) {
+                    if (sCleanLine.isEmpty() || sCleanLine.startsWith("#")) {	// make sure we skip comments, and at the same time detect FlapJack format
                     	if (sCleanLine.equals("#fjFile=PHENOTYPE"))
                     		fFlapjackFormat = true;
                     	continue;
@@ -1403,27 +1448,7 @@ public class GigwaRestController extends ControllerInterface {
 		
 		return "";
 	}
-
-//	@ApiIgnore
-//	@ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = germplasmWithBrapiMappingURL, notes = "Lists IDs of germplasm with external reference source & ID")
-//	@GetMapping(value = BASE_URL + germplasmWithBrapiMappingURL)
-//	public @ResponseBody Collection<String> germplasmWithBrapiMappingURL(HttpServletRequest request, @RequestParam("module") final String sModule) {
-//        return MgdbDao.getInstance().loadIndividualsWithAllMetadata(sModule, AbstractTokenManager.getUserNameFromAuthentication(tokenManager.getAuthenticationFromToken(tokenManager.readToken(request))), null, null)
-//    		.values().stream()
-//    		.filter(ind -> ind.getAdditionalInfo().get(BrapiService.BRAPI_FIELD_externalReferenceSource) != null && ind.getAdditionalInfo().get(BrapiService.BRAPI_FIELD_externalReferenceId) != null)
-//    		.map(ind -> sModule + Helper.ID_SEPARATOR + ind.getId()).toList();
-//	}
-//	
-//	@ApiIgnore
-//	@ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = samplesWithBrapiMappingURL, notes = "Lists IDs of samples with external reference source & ID")
-//	@GetMapping(value = BASE_URL + samplesWithBrapiMappingURL)
-//	public @ResponseBody Collection<String> samplesWithBrapiMappingURL(HttpServletRequest request, @RequestParam("module") final String sModule) {
-//        return MgdbDao.getInstance().loadSamplesWithAllMetadata(sModule, AbstractTokenManager.getUserNameFromAuthentication(tokenManager.getAuthenticationFromToken(tokenManager.readToken(request))), null, null)
-//    		.values().stream()
-//    		.filter(sp -> sp.getAdditionalInfo().get(BrapiService.BRAPI_FIELD_externalReferenceSource) != null && sp.getAdditionalInfo().get(BrapiService.BRAPI_FIELD_externalReferenceId) != null)
-//    		.map(sp -> sModule + Helper.ID_SEPARATOR + sp.getId()).toList();
-//	}
-//	
+	
 	private HashMap<String, String> getImportFilesByExtension(Collection<MultipartFile> importFiles, Collection<String> filesSpecifiedByURI) throws Exception{
         HashMap<String, String> filesByExtension = new HashMap<>();
         HashMap<String, String> synonymExtensions = new HashMap() {{ put("csv", "tsv"); put("phenotype", "tsv"); }};	// .phenotype is only synonym with tsv
@@ -1781,13 +1806,16 @@ public class GigwaRestController extends ControllerInterface {
         ProgressIndicator.registerProgressIndicator(progress);
 
 		Object metadataFileOrEndpoint = null;
-		try {
-			metadataFileOrEndpoint = metadataUri1 != null && !metadataUri1.isEmpty() ? new URL(metadataUri1) : null;
-		}
-		catch (MalformedURLException mue) {
-			progress.setError("Malformed URL: " + mue.getMessage());
-			return processId;
-		}
+		if (metadataUri1 != null && !metadataUri1.trim().isEmpty())
+			try {
+	            boolean fIsFtp = metadataUri1.startsWith("ftp://");
+	            boolean fIsRemote = fIsFtp || metadataUri1.startsWith("http://") || metadataUri1.startsWith("https://");
+				metadataFileOrEndpoint = fIsRemote ? new URL(metadataUri1) : new File(metadataUri1).toURI().toURL();
+			}
+			catch (MalformedURLException mue) {
+				progress.setError("Malformed URL: " + mue.getMessage());
+				return processId;
+			}
 		AtomicReference<String> metadataImportProcessId = new AtomicReference<>();
 
 		final String sNormalizedModule = Normalizer.normalize(sModule, Normalizer.Form.NFD) .replaceAll("[^\\p{ASCII}]", "").replaceAll(" ", "_");
@@ -1982,45 +2010,95 @@ public class GigwaRestController extends ControllerInterface {
 			}
 			else {
 				if (filesByExtension.size() - nSampleMappingFileCount == 2) {
-					if (!filesByExtension.containsKey("map") || (!filesByExtension.containsKey("ped") && !filesByExtension.containsKey("genotype")))
-						progress.setError("Dual-file import must be PLINK (map + ped) or Flapjack (map + genotype)");
-					else if (filesByExtension.containsKey("ped") && !filesByExtension.containsKey("map"))
-						progress.setError("For PLINK format import, the PED file must be associated with a map file");
-					else if (filesByExtension.containsKey("genotype") && !filesByExtension.containsKey("map"))
-						progress.setError("For Flapjack format import, the genotype file must be associated with a map file");
-				} 
+				    if (filesByExtension.containsKey("dart") && filesByExtension.containsKey("dartcounts")) {
+				        // DArTag genotype + read-counts pair: OK
+				    }
+				    else if (!filesByExtension.containsKey("map") || (!filesByExtension.containsKey("ped") && !filesByExtension.containsKey("genotype")))
+				        progress.setError("Dual-file import must be PLINK (map + ped), Flapjack (map + genotype) or DArTag (dart + dartcounts)");
+				    else if (filesByExtension.containsKey("ped") && !filesByExtension.containsKey("map"))
+				        progress.setError("For PLINK format import, the PED file must be associated with a map file");
+				    else if (filesByExtension.containsKey("genotype") && !filesByExtension.containsKey("map"))
+				        progress.setError("For Flapjack format import, the genotype file must be associated with a map file");
+				}
 				// Only one file when supposed to be dual-file
 				else if (filesByExtension.containsKey("map")) {
-					progress.setError("A map file must be associated with a data file");
+				    progress.setError("A map file must be associated with a data file");
 				} else if (filesByExtension.containsKey("genotype")) {
-					progress.setError("For Flapjack format import, both files (map + genotype) must be supplied");
+				    progress.setError("For Flapjack format import, both files (map + genotype) must be supplied");
 				} else if (filesByExtension.containsKey("ped")) {
-					progress.setError("For PLINK format import, both files (map + ped) must be supplied");
+				    progress.setError("For PLINK format import, both files (map + ped) must be supplied");
+				} else if (filesByExtension.containsKey("dartcounts")) {
+				    // .dartcounts is optional for .dart but never meaningful on its own
+				    progress.setError("A DArTag read-counts file (.dartcounts) must be associated with a DArTag genotype file (.dart)");
 				}
 
 				if (progress.getError() == null) {	// check if client is allowed to import
 					if (request.getSession().isNew()) {	// not being called from default UI: see if we should allow import
-						String remoteAddr = request.getHeader("X-Forwarded-For");
-						if (remoteAddr == null)
-							remoteAddr = request.getRemoteAddr();
-						String serversAllowedToImport = appConfig.get("serversAllowedToImport");
-						if (!remoteAddr.equals(request.getLocalAddr()) && (serversAllowedToImport == null || !Helper.split(serversAllowedToImport, ",").contains(remoteAddr)))
-							progress.setError("Remote client not allowed to import: " + remoteAddr);
-					}
+						String remoteAddr = request.getRemoteAddr();
+						String forwarded = request.getHeader("X-Forwarded-For");
 
-					Collection<String> writableDBs = tokenManager.listWritableDBs(authToken);
-					boolean fMayOnlyWriteTmpData = !fAdminImporter && (fAnonymousImporter || writableDBs.size() == 0);
-					if (progress.getError() == null && fDatasourceExists) {
-						if (fMayOnlyWriteTmpData)
-							progress.setError("You may only write to temporary databases");
-						else if (!writableDBs.contains(sNormalizedModule))
-							progress.setError("You may not write to database " + sNormalizedModule);
-					}
+						Set<String> trustedProxies = new HashSet<>(Arrays.asList("127.0.0.1", "::1", "0:0:0:0:0:0:0:1"));
+						String configuredTrusted = appConfig.get("trustedProxies");
+						if (configuredTrusted != null) {
+						    for (String proxy : configuredTrusted.split(",")) {
+						        proxy = proxy.trim();
+						        
+						        // Resolve hostnames to IP addresses (for dynamic IP support)
+						        try {
+						            for (InetAddress addr : InetAddress.getAllByName(proxy)) {
+						                trustedProxies.add(addr.getHostAddress());
+						            }
+						        } catch (Exception e) {
+						            // If resolution fails, add as-is (might be an IP address or unresolvable hostname)
+						            trustedProxies.add(proxy);
+						        }
+						    }
+						}
 
+						// Use X-Forwarded-For ONLY if request comes from trusted proxy
+						if (trustedProxies.contains(remoteAddr) && forwarded != null && !forwarded.isEmpty())
+						    remoteAddr = forwarded.split(",")[0].trim();
+
+						if (!remoteAddr.equals(request.getLocalAddr())) {
+						    Set<String> resolvedRemoteIps = new HashSet<>();	// Resolve remote address (handle hostnames, multiple IPs)
+						    try {
+						        for (InetAddress addr : InetAddress.getAllByName(remoteAddr))
+						            resolvedRemoteIps.add(addr.getHostAddress());
+						    } catch (Exception e) {
+						        resolvedRemoteIps.add(remoteAddr);
+						    }
+
+						    Set<String> allowed = new HashSet<>();	// Build allowed list (should ideally be cached)
+						    String serversAllowedToImport = appConfig.get("serversAllowedToImport");
+						    if (serversAllowedToImport != null) {
+						        for (String server : serversAllowedToImport.split(",")) {
+						            server = server.trim();
+						            try {
+						                for (InetAddress addr : InetAddress.getAllByName(server))
+						                    allowed.add(addr.getHostAddress());
+						            } catch (Exception e) {
+						                allowed.add(server);
+						            }
+						        }
+						    }
+
+						    if (!resolvedRemoteIps.stream().anyMatch(allowed::contains))
+						        progress.setError("Remote client not allowed to import: " + remoteAddr);
+						}
+
+						Collection<String> writableDBs = tokenManager.listWritableDBs(authToken);
+						boolean fMayOnlyWriteTmpData = !fAdminImporter && (fAnonymousImporter || writableDBs.size() == 0);
+						if (progress.getError() == null && fDatasourceExists) {
+						    if (fMayOnlyWriteTmpData)
+						        progress.setError("You may only write to temporary databases");
+						    else if (!writableDBs.contains(sNormalizedModule))
+						        progress.setError("You may not write to database " + sNormalizedModule);
+						}
+					}
 					if (progress.getError() != null)
-						LOG.warn("Attempt to create database " + sNormalizedModule + " was refused (" + (fDatasourceExists ? "already existed" : "no permission")  + ") - request.getRemoteAddr: "
-							+ request.getRemoteAddr() + ", request.getLocalAddr: " + request.getLocalAddr() /*+ ", X-Forwarded-Server: " + request.getHeader("X-Forwarded-Server") + ", referer: "
-							+ request.getHeader("referer") */+ ", fMayOnlyWriteTmpData:" + fMayOnlyWriteTmpData + ", user: " + auth.getName() + ", request.getSession().isNew():" + request.getSession().isNew());
+						LOG.warn("Attempt to create database " + sNormalizedModule + " was refused " + (fDatasourceExists ? "(database already existed) " : "")  + "- request.getRemoteAddr: "
+							+ request.getRemoteAddr() + ", request.getLocalAddr: " + request.getLocalAddr() + ", X-Forwarded-Server: " + request.getHeader("X-Forwarded-Server") + ", referer: "
+							+ request.getHeader("referer") + ", user: " + auth.getName() + ", request.getSession().isNew():" + request.getSession().isNew() + ", reason:\"" + progress.getError() + "\"");
 				}
 
 				if (progress.getError() != null) {
@@ -2122,270 +2200,324 @@ public class GigwaRestController extends ControllerInterface {
 						final AtomicInteger createdProjectId = new AtomicInteger(-1);
 						final SecurityContext securityContext = SecurityContextHolder.getContext();
 						boolean retrieveIndNamesViaBrapi = providingSamples && useBrapiMdEndpoint && sampleMappingFile == null;
-						new SessionAttributeAwareThread(request.getSession()) {
-							public void run() {
-								try {
-									progress.setPercentageEnabled(false);	// this is the default, shall be modified by import procedures that do start with a step the supports it
-							        ImportProcess process = new ImportProcess(progress, sModule);
-							        ((GigwaModuleManager) moduleManager).registerImportProcess(process);
+						new SessionAttributeAwareThread(request.getSession()) {public void run() {try {
+						    progress.setPercentageEnabled(false);	// this is the default, shall be modified by import procedures that do start with a step the supports it
+						    ImportProcess process = new ImportProcess(progress, sModule);
+						    ((GigwaModuleManager) moduleManager).registerImportProcess(process);
 
-									Integer newProjId = null;
-									if (fBrapGenotypeiImport) {
-										genotypeImporter.set(new BrapiImport(processId));
-										if (retrieveIndNamesViaBrapi)
-											genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-										newProjId = ((BrapiImport) genotypeImporter.get()).importToMongo(sNormalizedModule, sProject, sRun, sTechnology == null ? "" : sTechnology, dataUri1.trim(), sBrapiStudyDbId, sBrapiMapDbId, sBrapiToken, assemblyName, Boolean.TRUE.equals(fClearProjectData) ? 1 : 0);
-									}
-									else {
-										HashMap<String, String> sampleToIndividualMapping = AbstractGenotypeImport.readSampleMappingFile(fIsSampleMappingFileLocal ? ((File) sampleMappingFile).toURI().toURL() : (URL) sampleMappingFile);
-										if (providingSamples && sampleToIndividualMapping == null)
-											sampleToIndividualMapping = new HashMap<>();	 // empty means no mapping file but sample names provided: new individuals shall be named same just like samples
+						    Integer newProjId = null;
+						    if (fBrapGenotypeiImport) {
+						        genotypeImporter.set(new BrapiImport(processId));
+						        if (retrieveIndNamesViaBrapi)
+						            genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						        newProjId = ((BrapiImport) genotypeImporter.get()).importToMongo(sNormalizedModule, sProject, sRun, sTechnology == null ? "" : sTechnology, dataUri1.trim(), sBrapiStudyDbId, sBrapiMapDbId, sBrapiToken, assemblyName, Boolean.TRUE.equals(fClearProjectData) ? 1 : 0);
+						    }
+						    else {
+						        HashMap<String, String> sampleToIndividualMapping = AbstractGenotypeImport.readSampleMappingFile(fIsSampleMappingFileLocal ? ((File) sampleMappingFile).toURI().toURL() : (URL) sampleMappingFile);
+						        if (providingSamples && sampleToIndividualMapping == null)
+						            sampleToIndividualMapping = new HashMap<>();	 // empty means no mapping file but sample names provided: new individuals shall be named same just like samples
 
-                                        if (!filesByExtension.containsKey("gz")) {
-                                            if (filesByExtension.containsKey("ped") && filesByExtension.containsKey("map")) {
-                                                Serializable mapFile = filesByExtension.get("map"), genotypeFile = filesByExtension.get("ped");
-                                                boolean fIsMapFileLocal = mapFile instanceof File, fIsGenotypingFileLocal = genotypeFile instanceof File;
-                                                genotypeImporter.set(new PlinkImport(processId));
-                                                if (retrieveIndNamesViaBrapi)
-                                                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-                                                PlinkImportParameters params = new PlinkImportParameters(
-                                                        sNormalizedModule,
-                                                        sProject,
-                                                        sRun,
-                                                        sTechnology == null ? "" : sTechnology,
-                                                        null, //ploidy
-                                                        assemblyName,
-                                                        sampleToIndividualMapping,
-                                                        fSkipMonomorphic,
-                                                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0, //importMode
-                                                		fIsGenotypingFileLocal ? ((File) genotypeFile).toURI().toURL() : (URL) genotypeFile,
-                                           				fIsMapFileLocal ? ((File) mapFile).toURI().toURL() : (URL) mapFile,
-                                                        false
-                                                );
-                                                newProjId = ((PlinkImport) genotypeImporter.get()).importToMongo(params);
-                                            }
-                                            else if (filesByExtension.containsKey("vcf") || filesByExtension.containsKey("bcf")) {
-                                                Serializable s = filesByExtension.containsKey("bcf") ? filesByExtension.get("bcf") : filesByExtension.get("vcf");
-                                                boolean fIsGenotypingFileLocal = s instanceof File;
-                                                genotypeImporter.set(new VcfImport(processId));
-                                                if (retrieveIndNamesViaBrapi)
-                                                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-                                                VCFParameters params = new VCFParameters(
-                                                        sNormalizedModule,
-                                                        sProject,
-                                                        sRun,
-                                                        sTechnology == null ? "" : sTechnology,
-                                                        null, //ploidy
-                                                        assemblyName,
-                                                        sampleToIndividualMapping,
-                                                        fSkipMonomorphic,
-                                                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0, //importMode
-                                                        filesByExtension.get("bcf") != null,
-                                                        fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
-                                                );
-                                                newProjId = ((VcfImport) genotypeImporter.get()).importToMongo(params);
-                                            }
-                                            else if (filesByExtension.containsKey("intertek")) {
-                                                Serializable s = filesByExtension.get("intertek");
-                                                boolean fIsGenotypingFileLocal = s instanceof File;
-                                                genotypeImporter.set(new IntertekImport(processId));
-                                                if (retrieveIndNamesViaBrapi)
-                                                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-                                                FileImportParameters params = new FileImportParameters(
-                                                        sNormalizedModule,
-                                                        sProject,
-                                                        sRun,
-                                                        sTechnology == null ? "" : sTechnology,
-                                                        null, //ploidy
-                                                        assemblyName,
-                                                        sampleToIndividualMapping,
-                                                        fSkipMonomorphic,
-                                                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
-                                                        fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
-                                                );
-                                                newProjId = ((IntertekImport) genotypeImporter.get()).importToMongo(params);
-                                            }
-                                            else if (filesByExtension.containsKey("genotype") && filesByExtension.containsKey("map")) {
-                                                Serializable mapFile = filesByExtension.get("map"), genotypeFile = filesByExtension.get("genotype");
-                                                boolean fIsMapFileLocal = mapFile instanceof File, fIsGenotypingFileLocal = genotypeFile instanceof File;
-                                                genotypeImporter.set(new FlapjackImport(processId));
-                                                if (retrieveIndNamesViaBrapi)
-                                                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-                                                FlapjackImportParameters params = new FlapjackImportParameters(
-                                                        sNormalizedModule,
-                                                        sProject,
-                                                        sRun,
-                                                        sTechnology == null ? "" : sTechnology,
-                                                        nPloidy,
-                                                        assemblyName,
-                                                        sampleToIndividualMapping,
-                                                        fSkipMonomorphic,
-                                                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
-                                                		fIsGenotypingFileLocal ? ((File) genotypeFile).toURI().toURL() : (URL) genotypeFile,
-                                           				fIsMapFileLocal ? ((File) mapFile).toURI().toURL() : (URL) mapFile
-                                                        
-                                                );
-                                                newProjId = ((FlapjackImport) genotypeImporter.get()).importToMongo(params);
-                                            }
-                                            else if (filesByExtension.containsKey("dart")) {
-                                                Serializable s = filesByExtension.values().iterator().next();
-                                                boolean fIsGenotypingFileLocal = s instanceof File;
-                                                genotypeImporter.set(new DartImport(processId));
-                                                if (retrieveIndNamesViaBrapi)
-                                                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-                                                FileImportParameters params = new FileImportParameters(
-                                                        sNormalizedModule,
-                                                        sProject,
-                                                        sRun,
-                                                        sTechnology == null ? "" : sTechnology,
-                                                        nPloidy,
-                                                        assemblyName,
-                                                        sampleToIndividualMapping,
-                                                        fSkipMonomorphic,
-                                                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
-                                                        fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
-                                                );
-                                                newProjId = ((DartImport) genotypeImporter.get()).importToMongo(params);
-                                            }
-                                            else {	// should be hapmap
-                                                Serializable s = filesByExtension.values().iterator().next();
-                                                boolean fIsGenotypingFileLocal = s instanceof File;
-                                                Scanner hapmapFormatCheckingScanner = fIsGenotypingFileLocal ? new Scanner((File) s) : new Scanner(((URL) s).openStream());
-                                                if (hapmapFormatCheckingScanner.hasNext() && hapmapFormatCheckingScanner.next().toLowerCase().startsWith("rs#")) {
-                                                    genotypeImporter.set(new HapMapImport(processId));
-                                                    if (retrieveIndNamesViaBrapi)
-                                                        genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-                                                    FileImportParameters params = new FileImportParameters(
-                                                            sNormalizedModule,
-                                                            sProject,
-                                                            sRun,
-                                                            sTechnology == null ? "" : sTechnology,
-                                                            nPloidy,
-                                                            assemblyName,
-                                                            sampleToIndividualMapping,
-                                                            fSkipMonomorphic,
-                                                            Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
-                                                            fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
-                                                    );
-                                                    newProjId = ((HapMapImport) genotypeImporter.get()).importToMongo(params);
-                                                }
-                                                else
-                                                    throw new Exception("Unsupported format or extension for genotyping data file: " + s);
-                                                hapmapFormatCheckingScanner.close();
-                                            }
-                                        }
-                                        else { // looks like a compressed file
-                                            Serializable s = filesByExtension.get("gz");
-                                            boolean fIsGenotypingFileLocal = s instanceof File;
-                                            if (fIsGenotypingFileLocal)
-                                                BlockCompressedInputStream.assertNonDefectiveFile((File) s);
-                                            else
-                                                LOG.info("Could not invoke assertNonDefectiveFile on remote file: " + s);
+						        if (!filesByExtension.containsKey("gz")) {
+						            if (filesByExtension.containsKey("ped") && filesByExtension.containsKey("map")) {
+						                Serializable mapFile = filesByExtension.get("map"), genotypeFile = filesByExtension.get("ped");
+						                boolean fIsMapFileLocal = mapFile instanceof File, fIsGenotypingFileLocal = genotypeFile instanceof File;
+						                genotypeImporter.set(new PlinkImport(processId));
+						                if (retrieveIndNamesViaBrapi)
+						                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						                PlinkImportParameters params = new PlinkImportParameters(
+						                        sNormalizedModule,
+						                        sProject,
+						                        sRun,
+						                        sTechnology == null ? "" : sTechnology,
+						                        null, //ploidy
+						                        assemblyName,
+						                        sampleToIndividualMapping,
+						                        fSkipMonomorphic,
+						                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0, //importMode
+						                        fIsGenotypingFileLocal ? ((File) genotypeFile).toURI().toURL() : (URL) genotypeFile,
+						                        fIsMapFileLocal ? ((File) mapFile).toURI().toURL() : (URL) mapFile,
+						                        false
+						                );
+						                newProjId = ((PlinkImport) genotypeImporter.get()).importToMongo(params);
+						            }
+						            else if (filesByExtension.containsKey("vcf") || filesByExtension.containsKey("bcf")) {
+						                Serializable s = filesByExtension.containsKey("bcf") ? filesByExtension.get("bcf") : filesByExtension.get("vcf");
+						                boolean fIsGenotypingFileLocal = s instanceof File;
+						                genotypeImporter.set(new VcfImport(processId));
+						                if (retrieveIndNamesViaBrapi)
+						                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						                VCFParameters params = new VCFParameters(
+						                        sNormalizedModule,
+						                        sProject,
+						                        sRun,
+						                        sTechnology == null ? "" : sTechnology,
+						                        null, //ploidy
+						                        assemblyName,
+						                        sampleToIndividualMapping,
+						                        fSkipMonomorphic,
+						                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0, //importMode
+						                        filesByExtension.get("bcf") != null,
+						                        fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
+						                );
+						                newProjId = ((VcfImport) genotypeImporter.get()).importToMongo(params);
+						            }
+						            else if (filesByExtension.containsKey("intertek")) {
+						                Serializable s = filesByExtension.get("intertek");
+						                boolean fIsGenotypingFileLocal = s instanceof File;
+						                genotypeImporter.set(new IntertekImport(processId));
+						                if (retrieveIndNamesViaBrapi)
+						                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						                FileImportParameters params = new FileImportParameters(
+						                        sNormalizedModule,
+						                        sProject,
+						                        sRun,
+						                        sTechnology == null ? "" : sTechnology,
+						                        null, //ploidy
+						                        assemblyName,
+						                        sampleToIndividualMapping,
+						                        fSkipMonomorphic,
+						                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
+						                        fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
+						                );
+						                newProjId = ((IntertekImport) genotypeImporter.get()).importToMongo(params);
+						            }
+						            else if (filesByExtension.containsKey("genotype") && filesByExtension.containsKey("map")) {
+						                Serializable mapFile = filesByExtension.get("map"), genotypeFile = filesByExtension.get("genotype");
+						                boolean fIsMapFileLocal = mapFile instanceof File, fIsGenotypingFileLocal = genotypeFile instanceof File;
+						                genotypeImporter.set(new FlapjackImport(processId));
+						                if (retrieveIndNamesViaBrapi)
+						                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						                FlapjackImportParameters params = new FlapjackImportParameters(
+						                        sNormalizedModule,
+						                        sProject,
+						                        sRun,
+						                        sTechnology == null ? "" : sTechnology,
+						                        nPloidy,
+						                        assemblyName,
+						                        sampleToIndividualMapping,
+						                        fSkipMonomorphic,
+						                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
+						                        fIsGenotypingFileLocal ? ((File) genotypeFile).toURI().toURL() : (URL) genotypeFile,
+						                        fIsMapFileLocal ? ((File) mapFile).toURI().toURL() : (URL) mapFile
+						                );
+						                newProjId = ((FlapjackImport) genotypeImporter.get()).importToMongo(params);
+						            }
+						            else if (filesByExtension.containsKey("dart")) {
+						                // DArTseq genotype file. May be accompanied by an optional
+						                // ".dartcounts" file holding per-allele read counts for the
+						                // same markers. Keying on "dart" explicitly ensures we don't
+						                // accidentally pick the counts file when both are present.
+						                Serializable s = filesByExtension.get("dart");
+						                boolean fIsGenotypingFileLocal = s instanceof File;
+						                genotypeImporter.set(new DartImport(processId));
+						                if (retrieveIndNamesViaBrapi)
+						                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
 
-                                            genotypeImporter.set(new VcfImport(processId));
-                                            if (retrieveIndNamesViaBrapi)
-                                                genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
-                                            VCFParameters params = new VCFParameters(
-                                                    sNormalizedModule,
-                                                    sProject,
-                                                    sRun,
-                                                    sTechnology == null ? "" : sTechnology,
-                                                    null, //ploidy
-                                                    assemblyName,
-                                                    sampleToIndividualMapping,
-                                                    fSkipMonomorphic,
-                                                    Boolean.TRUE.equals(fClearProjectData) ? 1 : 0, //importMode
-                                                    (fIsGenotypingFileLocal ? ((File) s).getName() : ((URL) s).toString()).toLowerCase().endsWith(".bcf.gz"),
-                                                    fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
-                                            );
-                                            newProjId = ((VcfImport) genotypeImporter.get()).importToMongo(params);
-                                        }
-									}
+						                // Optional read-counts file (extension ".dartcounts")
+						                URL countsUrl = null;
+						                if (filesByExtension.containsKey("dartcounts")) {
+						                    Serializable countsFile = filesByExtension.get("dartcounts");
+						                    if (countsFile != null)
+						                        countsUrl = (countsFile instanceof File)
+						                                ? ((File) countsFile).toURI().toURL()
+						                                : (URL) countsFile;
+						                }
 
-									createdProjectId.set(newProjId != null ? newProjId : -1);
-									if (progress.getError() == null && !progress.isAborted()) {	// looks like a successful import
-										if (fGotProjectDesc)
-											finalMongoTemplate.updateFirst(new Query(Criteria.where(GenotypingProject.FIELDNAME_NAME).is(sProject)), new Update().set(GenotypingProject.FIELDNAME_DESCRIPTION, fGotProjectDesc ? sProjectDescription : null), GenotypingProject.class);
-			
-										if (newProjId != null)
-											MongoTemplateManager.updateDatabaseLastModification(sNormalizedModule);
+						                DartImportParameters params = new DartImportParameters(
+						                        sNormalizedModule,
+						                        sProject,
+						                        sRun,
+						                        sTechnology == null ? "" : sTechnology,
+						                        nPloidy,
+						                        assemblyName,
+						                        sampleToIndividualMapping,
+						                        fSkipMonomorphic,
+						                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0, //importMode
+						                        fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s,
+						                        countsUrl                                       // may be null
+						                );
+						                newProjId = ((DartImport) genotypeImporter.get()).importToMongo(params);
+						            }
+						            else if (filesByExtension.containsKey("xlsx")) {
+						                Serializable s = filesByExtension.values().iterator().next();
+						                boolean fIsGenotypingFileLocal = s instanceof File;
+						                genotypeImporter.set(new AgriplexImport(processId));
+						                if (retrieveIndNamesViaBrapi)
+						                    genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						                FileImportParameters params = new FileImportParameters(
+						                        sNormalizedModule,
+						                        sProject,
+						                        sRun,
+						                        sTechnology == null ? "" : sTechnology,
+						                        nPloidy,
+						                        assemblyName,
+						                        sampleToIndividualMapping,
+						                        fSkipMonomorphic,
+						                        Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
+						                        fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
+						                );
+						                newProjId = ((AgriplexImport) genotypeImporter.get()).importToMongo(params);
+						            }
+                                    else if (filesByExtension.containsKey("ebsdtg")) {
+                                        Serializable s = filesByExtension.values().iterator().next();
+                                        boolean fIsGenotypingFileLocal = s instanceof File;
+                                        genotypeImporter.set(new DArTagImport(processId));
+                                        if (retrieveIndNamesViaBrapi)
+                                            genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+                                        FileImportParameters params = new FileImportParameters(
+                                                sNormalizedModule,
+                                                sProject,
+                                                sRun,
+                                                sTechnology == null ? "" : sTechnology,
+                                                nPloidy,
+                                                assemblyName,
+                                                sampleToIndividualMapping,
+                                                fSkipMonomorphic,
+                                                Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
+                                                fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
+                                        );
+                                        newProjId = ((DArTagImport) genotypeImporter.get()).importToMongo(params);
+                                    }
+						            else {	// should be hapmap
+						                Serializable s = filesByExtension.values().iterator().next();
+						                boolean fIsGenotypingFileLocal = s instanceof File;
+						                Scanner hapmapFormatCheckingScanner = fIsGenotypingFileLocal ? new Scanner((File) s) : new Scanner(((URL) s).openStream());
+						                if (hapmapFormatCheckingScanner.hasNext() && hapmapFormatCheckingScanner.next().toLowerCase().startsWith("rs#")) {
+						                    genotypeImporter.set(new HapMapImport(processId));
+						                    if (retrieveIndNamesViaBrapi)
+						                        genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						                    FileImportParameters params = new FileImportParameters(
+						                            sNormalizedModule,
+						                            sProject,
+						                            sRun,
+						                            sTechnology == null ? "" : sTechnology,
+						                            nPloidy,
+						                            assemblyName,
+						                            sampleToIndividualMapping,
+						                            fSkipMonomorphic,
+						                            Boolean.TRUE.equals(fClearProjectData) ? 1 : 0,
+						                            fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
+						                    );
+						                    newProjId = ((HapMapImport) genotypeImporter.get()).importToMongo(params);
+						                }
+						                else
+						                    throw new Exception("Unsupported format or extension for genotyping data file: " + s);
+						                hapmapFormatCheckingScanner.close();
+						            }
+						        }
+						        else { // looks like a compressed file
+						            Serializable s = filesByExtension.get("gz");
+						            boolean fIsGenotypingFileLocal = s instanceof File;
+						            if (fIsGenotypingFileLocal)
+						                BlockCompressedInputStream.assertNonDefectiveFile((File) s);
+						            else
+						                LOG.info("Could not invoke assertNonDefectiveFile on remote file: " + s);
 
-										while (finalMetadataFileOrEndpoint != null && metadataImportProcessId.get() == null)
-											sleep(2000);
-										
-										String sCompletionMessage = null;
-										if (metadataImportProcessId.get() != null) {
-											sCompletionMessage = "NB: Metadata imported successfully";
-											ProgressIndicator mdImportProgress = ProgressIndicator.get(metadataImportProcessId.get());
-											if (mdImportProgress == null) { // already finished
-												if (metadataImportError.get() != null)
-													sCompletionMessage = "Error importing metadata: " + metadataImportError.get();
-											}
-											else {
-												long delay = 1000 * 60, parallelProcessWaitStart = System.currentTimeMillis();											
-												while (!mdImportProgress.isComplete() && !mdImportProgress.isAborted() && mdImportProgress.getError() == null && System.currentTimeMillis() - parallelProcessWaitStart < delay) {
-													Thread.sleep(1000);
-													progress.setProgressDescription("Waiting for metadata import to complete: " + mdImportProgress.getProgressDescription());
-												}
-												
-												if (System.currentTimeMillis() - parallelProcessWaitStart > delay) {
-													sCompletionMessage = "WARNING: metadata import may have failed (not terminated 1 minute after genotype import ended)";
-													LOG.error("Gave up waiting for metadata import thread to complete");
-												}
-												else if (mdImportProgress != null && mdImportProgress.getError() != null)
-													sCompletionMessage = "Error importing metadata: " + mdImportProgress.getError();
-											}
-										}
-                                        if (progress.getFinalMessage() != null) {
-                                            sCompletionMessage = sCompletionMessage == null ? progress.getFinalMessage() :  progress.getFinalMessage() + " " + sCompletionMessage;
-                                        }
-                                        progress.markAsComplete(sCompletionMessage);
-									}
-								}
-								catch (Exception e) {
-									String fileExtensions = StringUtils.join(filesByExtension.keySet(), " + ");
-									LOG.error("Error importing data from " + fileExtensions + (e instanceof SocketTimeoutException ? " (server-side needs maxParameterCount set to -1 in server.xml)" : ""), e);
-						        	progress.setError((fSkipMonomorphic && e instanceof NoSuchElementException ? ("Are you trying to import only monomorphic variants?" ) : "") + "Error importing from " + fileExtensions + ": " + ExceptionUtils.getStackTrace(e));
-								}
-								finally {
-									if (progress.getError() != null || progress.isAborted()) {	// failed or aborted: do some cleanup
-										String sCleanupReason = !progress.isAborted() ? "error: " + progress.getError() : "user abort";
-										if (fDatasourceAlreadyExisted.get()) {
-											int nRunProjectId = project == null ? createdProjectId.get() : project.getId();
-											if (nRunProjectId > 0)
-												try {
-													moduleManager.removeManagedEntity(sModule, AbstractTokenManager.ENTITY_RUN, Arrays.<Comparable>asList(nRunProjectId, sRun));	// remove run
-												} catch (Exception e1) {
-													LOG.error("Error cleaning up run data subsequently to " + sCleanupReason, e1);
-												}
-												moduleManager.cleanupDb(sModule);
-										}
-										else if (MongoTemplateManager.removeDataSource(sNormalizedModule, true))
-											LOG.debug("Removed datasource " + sNormalizedModule + " subsequently to " + sCleanupReason);
-									}
-									else if (!fDatasourceAlreadyExisted.get() && !fAnonymousImporter && !fAdminImporter) // a new permanent database was created so we give this user supervisor role on it
-										try {
-									        UserWithMethod owner = (UserWithMethod) userDao.loadUserByUsername(auth.getName());		
-									        SimpleGrantedAuthority role = new SimpleGrantedAuthority(sModule + UserPermissionController.ROLE_STRING_SEPARATOR + IRoleDefinition.ROLE_DB_SUPERVISOR);
-									        if (!owner.getAuthorities().contains(role)) {
-									            HashSet<GrantedAuthority> authoritiesToSave = new HashSet<>();
-									            authoritiesToSave.add(role);
-									            for (GrantedAuthority authority : owner.getAuthorities())
-									                authoritiesToSave.add(authority);
-									            userDao.saveOrUpdateUser(auth.getName(), owner.getPassword(), authoritiesToSave, owner.isEnabled(), owner.getMethod(), owner.getEmail());
-									        }
-		
-											tokenManager.reloadUserPermissions(securityContext);
-										}
-										catch (IOException e) {
-											LOG.error("Unable to give manager role to importer of project " + createdProjectId + " in database " + sModule, e);
-										}
-		
-									for (File fileToDelete : uploadedFiles)
-										fileToDelete.delete();
-								}
-							}
-						}.start();
+						            genotypeImporter.set(new VcfImport(processId));
+						            if (retrieveIndNamesViaBrapi)
+						                genotypeImporter.get().setBrapiEndPointForNamingIndividuals(brapiURLs, brapiTokens.isEmpty() ? null : brapiTokens);
+						            VCFParameters params = new VCFParameters(
+						                    sNormalizedModule,
+						                    sProject,
+						                    sRun,
+						                    sTechnology == null ? "" : sTechnology,
+						                    null, //ploidy
+						                    assemblyName,
+						                    sampleToIndividualMapping,
+						                    fSkipMonomorphic,
+						                    Boolean.TRUE.equals(fClearProjectData) ? 1 : 0, //importMode
+						                    (fIsGenotypingFileLocal ? ((File) s).getName() : ((URL) s).toString()).toLowerCase().endsWith(".bcf.gz"),
+						                    fIsGenotypingFileLocal ? ((File) s).toURI().toURL() : (URL) s
+						            );
+						            newProjId = ((VcfImport) genotypeImporter.get()).importToMongo(params);
+						        }
+						    }
+
+						    createdProjectId.set(newProjId != null ? newProjId : -1);
+						    if (progress.getError() == null && !progress.isAborted()) {	// looks like a successful import
+						        if (fGotProjectDesc)
+						            finalMongoTemplate.updateFirst(new Query(Criteria.where(GenotypingProject.FIELDNAME_NAME).is(sProject)), new Update().set(GenotypingProject.FIELDNAME_DESCRIPTION, fGotProjectDesc ? sProjectDescription : null), GenotypingProject.class);
+
+						        if (newProjId != null)
+						            MongoTemplateManager.updateDatabaseLastModification(sNormalizedModule);
+
+						        while (finalMetadataFileOrEndpoint != null && metadataImportProcessId.get() == null)
+						            sleep(2000);
+
+						        String sCompletionMessage = null;
+						        if (metadataImportProcessId.get() != null) {
+						            sCompletionMessage = "NB: Metadata imported successfully";
+						            ProgressIndicator mdImportProgress = ProgressIndicator.get(metadataImportProcessId.get());
+						            if (mdImportProgress == null) { // already finished
+						                if (metadataImportError.get() != null)
+						                    sCompletionMessage = "Error importing metadata: " + metadataImportError.get();
+						            }
+						            else {
+						                long delay = 1000 * 60, parallelProcessWaitStart = System.currentTimeMillis();
+						                while (!mdImportProgress.isComplete() && !mdImportProgress.isAborted() && mdImportProgress.getError() == null && System.currentTimeMillis() - parallelProcessWaitStart < delay) {
+						                    Thread.sleep(1000);
+						                    progress.setProgressDescription("Waiting for metadata import to complete: " + mdImportProgress.getProgressDescription());
+						                }
+
+						                if (System.currentTimeMillis() - parallelProcessWaitStart > delay) {
+						                    sCompletionMessage = "WARNING: metadata import may have failed (not terminated 1 minute after genotype import ended)";
+						                    LOG.error("Gave up waiting for metadata import thread to complete");
+						                }
+						                else if (mdImportProgress != null && mdImportProgress.getError() != null)
+						                    sCompletionMessage = "Error importing metadata: " + mdImportProgress.getError();
+						            }
+						        }
+						        if (progress.getFinalMessage() != null)
+						            sCompletionMessage = sCompletionMessage == null ? progress.getFinalMessage() :  progress.getFinalMessage() + " " + sCompletionMessage;
+
+						        String brapiStudyId = sModule + "§" + (project != null ? project.getId() : newProjId);
+						        progress.setInfoValue("studyDbId", brapiStudyId);
+						        progress.setInfoValue("variantSetDbId", brapiStudyId + "§" + sRun);
+						        progress.markAsComplete(sCompletionMessage);
+						    }
+						}
+						catch (Exception e) {
+						    String fileExtensions = StringUtils.join(filesByExtension.keySet(), " + ");
+						    LOG.error("Error importing data from " + fileExtensions + (e instanceof SocketTimeoutException ? " (server-side needs maxParameterCount set to -1 in server.xml)" : ""), e);
+						    progress.setError((fSkipMonomorphic && e instanceof NoSuchElementException ? ("Are you trying to import only monomorphic variants?" ) : "") + "Error importing from " + fileExtensions + ": " + ExceptionUtils.getStackTrace(e));
+						}
+						finally {
+						    if (progress.getError() != null || progress.isAborted()) {	// failed or aborted: do some cleanup
+						        String sCleanupReason = !progress.isAborted() ? "error: " + progress.getError() : "user abort";
+						        if (fDatasourceAlreadyExisted.get()) {
+						            int nRunProjectId = project == null ? createdProjectId.get() : project.getId();
+						            if (nRunProjectId > 0)
+						                try {
+						                    moduleManager.removeManagedEntity(sModule, AbstractTokenManager.ENTITY_RUN, Arrays.<Comparable>asList(nRunProjectId, sRun));	// remove run
+						                } catch (Exception e1) {
+						                    LOG.error("Error cleaning up run data subsequently to " + sCleanupReason, e1);
+						                }
+						                moduleManager.cleanupDb(sModule);
+						        }
+						        else if (MongoTemplateManager.removeDataSource(sNormalizedModule, true))
+						            LOG.debug("Removed datasource " + sNormalizedModule + " subsequently to " + sCleanupReason);
+						    }
+						    else if (!fDatasourceAlreadyExisted.get() && !fAnonymousImporter && !fAdminImporter) // a new permanent database was created so we give this user supervisor role on it
+						        try {
+						            UserWithMethod owner = (UserWithMethod) userDao.loadUserByUsername(auth.getName());
+						            SimpleGrantedAuthority role = new SimpleGrantedAuthority(sModule + UserPermissionController.ROLE_STRING_SEPARATOR + IRoleDefinition.ROLE_DB_SUPERVISOR);
+						            if (!owner.getAuthorities().contains(role)) {
+						                HashSet<GrantedAuthority> authoritiesToSave = new HashSet<>();
+						                authoritiesToSave.add(role);
+						                for (GrantedAuthority authority : owner.getAuthorities())
+						                    authoritiesToSave.add(authority);
+						                userDao.saveOrUpdateUser(auth.getName(), owner.getPassword(), authoritiesToSave, owner.isEnabled(), owner.getMethod(), owner.getEmail());
+						            }
+
+						            tokenManager.reloadUserPermissions(securityContext);
+						        }
+						        catch (IOException e) {
+						            LOG.error("Unable to give manager role to importer of project " + createdProjectId + " in database " + sModule, e);
+						        }
+
+						    for (File fileToDelete : uploadedFiles)
+						        fileToDelete.delete();
+						}}}.start();
 					}
 				}
 				finally {
@@ -2489,6 +2621,15 @@ public class GigwaRestController extends ControllerInterface {
 	}
 
 	@ApiIgnore
+	@RequestMapping(value = BASE_URL + CONFIG_PARAM_URL, method = RequestMethod.GET, produces = "application/json")
+	public Map<String, String> getConfigParams(String pattern) {
+		if (!pattern.endsWith("*"))
+			return new HashMap<>() {{ put(pattern, appConfig.get(pattern)); }};
+		else
+			return appConfig.getPrefixed(pattern.substring(0, pattern.length() - 1));
+	}
+	
+	@ApiIgnore
 	@RequestMapping(value = BASE_URL + DEFAULT_GENOME_BROWSER_URL, method = RequestMethod.GET, produces = "application/text")
 	public String getDefaultGenomeBrowserURL(@RequestParam("module") String sModule) {
 		return appConfig.get("genomeBrowser-" + sModule, "");
@@ -2507,7 +2648,7 @@ public class GigwaRestController extends ControllerInterface {
 	    for (String ext : fileExtensions.split(",")) {
 	        ext = ext.trim();
 	        if (!ext.isEmpty())
-	            fileUrls.put(ext, exportUrl.replace(".zip", "." + ext));
+	            fileUrls.put(ext, exportUrl.replace(".fjzip", ".zip").replace(".zip", "." + ext));
 	    }
 	    return exportHelper.getToolURLsForExport(exportFormat, fileUrls);
 	}
@@ -2806,5 +2947,166 @@ public class GigwaRestController extends ControllerInterface {
 			i++;
 		}
 		return resultObjects;
+	}
+
+	@ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = "getUserInfo", notes = "get given user info")
+	@ApiResponses(value = { @ApiResponse(code = 200, message = "Success") })
+	@RequestMapping(value = BASE_URL + "/userInfo", method = RequestMethod.GET, produces = "application/json")
+	public ResponseEntity<fr.cirad.tools.security.UserInfo> getUserInfo(HttpServletRequest request, HttpServletResponse resp) throws IOException {
+		fr.cirad.tools.security.UserInfo userInfo = tokenManager.getUserInfo(tokenManager.readToken(request));
+		if (userInfo == null) {
+			return new ResponseEntity<>(HttpStatus.UNAUTHORIZED);
+		}
+		return new ResponseEntity<fr.cirad.tools.security.UserInfo>(userInfo, HttpStatus.OK);
+	}
+
+	@ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = GENOTYPE_MATRIX, notes = "Get genotype matrix.")
+	@RequestMapping(value = BASE_URL + GENOTYPE_MATRIX, method = RequestMethod.POST)
+	public ResponseEntity<GenotypeMatrixResponse> searchGenotypes(
+			@Parameter(in = ParameterIn.HEADER, description = "HTTP HEADER - Token used for Authorization   <strong> Bearer {token_string} </strong>" ,schema=@Schema())
+			@RequestHeader(value="Authorization", required=false) String authorization,
+			@Parameter(in = ParameterIn.DEFAULT, description = "Genotype data search request", schema=@Schema()) @Valid @RequestBody GenotypeMatrixRequest body
+	) {
+		GenotypeMatrixResponse response = new GenotypeMatrixResponse();
+		try {
+			String database = body.getDatabase();
+			if (database == null || database.trim().length() == 0)
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Database name is required");
+			
+			Map<Integer, String> projectsMap = ga4ghService.getProjectIdToNameMap(database);
+			AlleleMatrixSearchRequest amsr = new AlleleMatrixSearchRequest();
+			if (body.getAggregateByIndividual() == true) {
+				amsr.setDimensionColumnAggregation(AlleleMatrixSearchRequest.DimensionColumnAggregationEnum.GERMPLASM);
+			} else {
+				amsr.setDimensionColumnAggregation(AlleleMatrixSearchRequest.DimensionColumnAggregationEnum.SAMPLE);
+			}
+
+			List<String> germplasmDbIds = null;
+			if (body.getIndividuals() != null) {
+				germplasmDbIds = body.getIndividuals()
+						.stream()
+						.map(individual -> database + Helper.ID_SEPARATOR + individual)
+						.collect(Collectors.toList());
+				amsr.setGermplasmDbIds(germplasmDbIds);
+			}
+
+			List<String> sampleDbIds = null;
+			if (body.getSamples() != null) {
+				sampleDbIds = body.getSamples()
+						.stream()
+						.map(sample -> database + Helper.ID_SEPARATOR + sample)
+						.collect(Collectors.toList());
+				amsr.setSampleDbIds(sampleDbIds);
+			}
+
+			if (body.getProject() != null) {
+				Integer projectId = projectsMap.entrySet().stream()
+						.filter(e -> e.getValue().equals(body.getProject()))
+						.map(Map.Entry::getKey)
+						.findFirst()
+						.orElse(null);
+				if (projectId == null) {
+					throw new ResponseStatusException(
+							HttpStatus.BAD_REQUEST,
+							"The given project doesn't exist"
+					);
+				}
+				String studyDbId = database + Helper.ID_SEPARATOR + projectId;
+				amsr.addStudyDbIdsItem(studyDbId);
+			} else if (sampleDbIds == null && germplasmDbIds == null) { // get all database projects
+				List<String> studyDbIds = projectsMap.entrySet().stream()
+						.map(entry -> database + Helper.ID_SEPARATOR + entry.getKey())
+						.collect(Collectors.toList());
+				amsr.setStudyDbIds(studyDbIds);
+			}
+
+			if (body.getVariants() != null) {
+				List<String> variantDbIds = body.getVariants()
+						.stream()
+						.map(variant -> database + Helper.ID_SEPARATOR + variant)
+						.collect(Collectors.toList());
+				amsr.setVariantDbIds(variantDbIds);
+			}
+			amsr.setPagination(body.getPagination());
+
+			Set<String> abbreviations = new HashSet<>();
+			abbreviations.add("GT"); // in order to get GT
+			amsr.setDataMatrixAbbreviations(new ArrayList<>(abbreviations));
+			amsr.setPreview(Boolean.FALSE);
+			amsr.setExpandHomozygotes(body.getExpandHomozygotes());
+
+			boolean vcfStyleGenotypes = body.getVcfStyleGenotypes() != null && body.getVcfStyleGenotypes();
+			ResponseEntity<AlleleMatrixResponse> resp0 = allelematrixApiController.searchAllelematrixPost(authorization, amsr, vcfStyleGenotypes);
+			if (resp0.getStatusCode().equals(HttpStatus.OK)) {
+				if (resp0.getBody() != null) {
+					response.setMetadata(resp0.getBody().getMetadata());
+					AlleleMatrix alleleMatrix = resp0.getBody().getResult();
+					GenotypeMatrix matrix = new GenotypeMatrix();
+					response.setResult(matrix);
+					matrix.setAggregateByGermplasm(body.getAggregateByIndividual());
+					matrix.setExpandHomozygotes(body.getExpandHomozygotes());
+
+					if (alleleMatrix.getGermplasmDbIds() != null) {
+						List<String> individuals = alleleMatrix.getGermplasmDbIds().stream()
+								.map(id -> id.split(Helper.ID_SEPARATOR)[1])
+								.toList();
+						matrix.setIndividuals(individuals);
+					}
+					if (alleleMatrix.getSampleDbIds() != null) {
+						List<String> samples = alleleMatrix.getSampleDbIds().stream()
+								.map(id -> id.split(Helper.ID_SEPARATOR)[1])
+								.toList();
+						matrix.setSamples(samples);
+
+						//get individuals names
+						LinkedHashMap<String, GenotypingSample> genSamples = MgdbDao.getInstance().loadSamplesForUser(database, null, null, samples, null, false, false);
+						List<String> individuals = samples.stream()
+								.map(sampleId -> genSamples.get(sampleId).getIndividual())
+								.toList();
+						matrix.setIndividuals(individuals);
+					}
+					if (alleleMatrix.getVariantDbIds() != null) {
+						List<String> variants = alleleMatrix.getVariantDbIds().stream()
+								.map(id -> id.split(Helper.ID_SEPARATOR)[1])
+								.toList();
+						matrix.setVariants(variants);
+					}
+
+					Set<String> projects = new HashSet<>();
+                    if (alleleMatrix.getVariantSetDbIds() != null) {
+                        for (String variantSetDbId : alleleMatrix.getVariantSetDbIds()) {
+                            String[] info = Helper.getInfoFromId(variantSetDbId, 3);
+                            if (info != null) {
+                                String projectName = projectsMap.get(Integer.valueOf(info[1]));
+								projects.add(projectName);
+                            }
+                        }
+						matrix.setProjects(new ArrayList<>(projects));
+                    }
+					if (!alleleMatrix.getDataMatrices().isEmpty()) {
+						matrix.setDataMatrix(alleleMatrix.getDataMatrices().get(0).getDataMatrix()); //get GT dataMatrice
+					} else {
+						matrix.setDataMatrix(new ArrayList<>());
+					}
+
+					matrix.setPagination(alleleMatrix.getPagination());
+				}
+			} else {
+				if (resp0.getBody() != null) {
+					response.setMetadata(resp0.getBody().getMetadata());
+				}
+				return new ResponseEntity<>(response, resp0.getStatusCode());
+			}
+		} catch (MalformedParametersException | ResponseStatusException e) {
+			Metadata metadata = new Metadata();
+			Status status = new Status();
+			status.setMessage(e.getMessage());
+			metadata.addStatusItem(status);
+			response.setMetadata(metadata);
+			return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+		} catch (Exception ex) {
+			return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
+		}
+		return new ResponseEntity<>(response, HttpStatus.OK);
 	}
 }

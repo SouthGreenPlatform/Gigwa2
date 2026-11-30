@@ -20,6 +20,7 @@
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions"%>
 <jsp:useBean id="appConfig" class="fr.cirad.tools.AppConfig" />
 <sec:authentication property="principal" var="principal"/>
+<sec:authentication property="name" var="currentUsername"/>
 <sec:authorize access="hasRole('ROLE_ADMIN')" var="isAdmin"/>
 <sec:authorize access="hasRole('ROLE_ANONYMOUS')" var="isAnonymous"/>
 
@@ -28,7 +29,7 @@
             <div class="navbar-header">
                 <a class="navbar-brand" href="<c:url value='/' />"><img src="<c:url value='/images/logo.png' />" height="25"></a>
             </div>
-           	<div id="appVersionNumber">${appVersionNumber == "" ? "" : ("v".concat(appVersionNumber))}</div>
+           	<div id="appVersionNumber">${appVersionNumber == "" ? "" : appVersionNumber}</div>
            	<div id="appVersionType">${appVersionType}</div>
             <div class="collapse navbar-collapse">
                 <ul class="nav navbar-nav navbar-right">
@@ -54,7 +55,7 @@
 					</c:if>
 					<c:if test="${principal != null && !isAnonymous}">
                         <li>
-                            <a href="<c:url value='logout' />" data-toggle="tooltip" data-placement="bottom" title="Log out ${principal.username}" id="logOut"><span class="glyphicon glyphicon-log-out margin-icon" aria-hidden="true"></span>Log out</a>
+                            <a href="<c:url value='logout' />" data-toggle="tooltip" data-placement="bottom" title="Log out ${currentUsername}" id="logOut"><span class="glyphicon glyphicon-log-out margin-icon" aria-hidden="true"></span>Log out</a>
                         </li>
 					</c:if>
                 </ul>
@@ -66,7 +67,7 @@
                     <div class="form-group" id="grpProj">&nbsp;
                         <label for="project" class="label-light" id="projectLabel">Project </label>
                         <select class="selectpicker" multiple id="project" data-actions-box="true" data-live-search="true" name="project"></select>
-	                    <a href="#" onclick="displayProjectInfo($('#project').val());" id="projectInfoLink" style="display:none;"><span role='button' title="Click for project information" class="glyphicon glyphicon-info-sign" id="formatHelp" style="color:yellow;"></span></a>
+	                    <a href="#" onclick="displayProjectInfo();" id="projectInfoLink" style="display:none;"><span role='button' title="Click for project information" class="glyphicon glyphicon-info-sign" id="formatHelp" style="color:yellow;"></span></a>
                     </div>
                     <div class="form-group" id="grpAsm" style="display:none;">
 	                    &nbsp;<label for="assembly" class="label-light">Assembly </label>
@@ -92,24 +93,33 @@
 			<div class="modal-content" style="min-width:700px; padding:0 30px;">
 				<div class="modal-header" id="termsOfUseContainer">
 					<center><h3>Gigwa - Terms of use</h3></center>
-					<h4>1) Limitation of warranty</h4>
-					<p>a) You acknowledge that the actual state of scientific and technical knowledge do not permit to test and check all uses of Gigwa, nor to detect the being of possible defaults. You acknowledge that the changes, the Use, the modification, the development, the reproduction of Gigwa are deemed to be executed by experimented users and contain risks. You are responsible for the checking by any means of fitness of Gigwa for your own purposes, of checking of its working, of its Use in conditions that do not cause damages to persons or goods.</p>
-					<p>b) Gigwa is provided on a « as is » basis, without warranties express or implied other than its existence, including all disclaimer of warranty relating to a title or deed (of property or exploitation), the lack of infringement, the merchantability, the secured, innovative or accurate features of Gigwa, the lack of mistakes, the suitability with Your equipment and/or software configuration.</p>
-
-					<h4>2) Disclaimer of liability</h4>
-						a) CIRAD or IRD can not be held responsible towards anyone:
-						<ul>
-						<li>i) for any damage due to the complete or partial breach of Your obligations;
-						<li>ii) for any direct or indirect damages resulting of the Use or the performance of Gigwa caused to the Final User when he is a professional using Gigwa for professional purposes;
-						<li>iii) for any indirect damage arising from the Use or the performances of Gigwa
-						</ul>
-					<p>b) The parties agree expressly that any financial or commercial prejudice (for instance loose of data, loose of customers or orders, loose of benefit, trading loss, misses to gain, commercial disorder) or any action suited against You by a third party is considered as an indirect damage and can not be subject of a indemnifying by CIRAD or IRD.</p>
-
-					<h4>3) Applicable law</h4>
-					<p>This contract and all disputes arising out of the execution or interpretation of this license shall be governed by French law.</p>
-					
-					<%= appConfig.get("customTermsOfUseHtmlParagraph", "") %>
-					
+					<ol>
+						<li><h4>Limitation of warranty</h4>
+							<p>a) You acknowledge that the actual state of scientific and technical knowledge do not permit to test and check all uses of Gigwa, nor to detect the being of possible defaults. You acknowledge that the changes, the Use, the modification, the development, the reproduction of Gigwa are deemed to be executed by experimented users and contain risks. You are responsible for the checking by any means of fitness of Gigwa for your own purposes, of checking of its working, of its Use in conditions that do not cause damages to persons or goods.</p>
+							<p>b) Gigwa is provided on a « as is » basis, without warranties express or implied other than its existence, including all disclaimer of warranty relating to a title or deed (of property or exploitation), the lack of infringement, the merchantability, the secured, innovative or accurate features of Gigwa, the lack of mistakes, the suitability with Your equipment and/or software configuration.</p>
+						</li>
+						<li><h4>Disclaimer of liability</h4>
+							a) CIRAD or IRD can not be held responsible towards anyone:
+							<ul>
+							<li>i) for any damage due to the complete or partial breach of Your obligations;
+							<li>ii) for any direct or indirect damages resulting of the Use or the performance of Gigwa caused to the Final User when he is a professional using Gigwa for professional purposes;
+							<li>iii) for any indirect damage arising from the Use or the performances of Gigwa
+							</ul>
+							<p>b) The parties agree expressly that any financial or commercial prejudice (for instance loose of data, loose of customers or orders, loose of benefit, trading loss, misses to gain, commercial disorder) or any action suited against You by a third party is considered as an indirect damage and can not be subject of a indemnifying by CIRAD or IRD.</p>
+						</li>
+						<li><h4>Applicable law</h4>
+							<p>This contract and all disputes arising out of the execution or interpretation of this license shall be governed by French law.</p>
+						</li>
+			         	<c:set var="googleAnalyticsId" value="<%= appConfig.get(\"googleAnalyticsId\") %>"></c:set>
+			         	<c:if test='${!fn:startsWith(googleAnalyticsId, "??") && !empty googleAnalyticsId}'>
+			         	<li>
+							<h4>Cookie consent</h4>
+							<p>This website uses Google Analytics to analyze anonymized traffic and improve your experience. You can choose to accept or decline the use of cookies for analytics purposes. You can change your preference at any time by clicking the 'Terms of use' link in the Gigwa page footer.</p>
+              <label><input type="checkbox" id="cookieConsentCheckbox" name="cookieConsent" value="accepted" checked="checked"> I consent to the use of cookies for analytics purposes.</label><br/>
+			      		</li>
+			      		</c:if>
+						<%= appConfig.get("customTermsOfUseHtmlParagraph", "") %>
+					</ol>
 					<p style="text-align:center"><input type="button" id="termsOfUseAgreeButton" value="I understand and consent to the above" style="margin:5px;" class="btn btn-primary btn-sm" data-dismiss="modal"/></p>
 				</div>
 			</div>
@@ -153,6 +163,7 @@
 		    });
 		});
 		</c:if>
+		$("#project").attr('data-selected-text-format', "count>1");
 	</script>
 
 	<%= new java.io.File(application.getRealPath("/custom/custom.css")).exists() ? "<link type='text/css' rel='stylesheet' href='custom/custom.css'>" : "" %>

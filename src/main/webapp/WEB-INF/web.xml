@@ -7,18 +7,18 @@
     <param-value>/WEB-INF/classes/applicationContext-security.xml</param-value>
   </context-param>
 
-  <filter>
-    <filter-name>forwardedHeaderFilter</filter-name>
-    <filter-class>org.springframework.web.filter.ForwardedHeaderFilter</filter-class>
-    <init-param>
-        <param-name>relativeRedirects</param-name>
-        <param-value>true</param-value>
-    </init-param>
-  </filter>
-  <filter-mapping>
-    <filter-name>forwardedHeaderFilter</filter-name>
-    <url-pattern>/*</url-pattern>
-  </filter-mapping>
+<!--   <filter> -->
+<!--     <filter-name>forwardedHeaderFilter</filter-name> -->
+<!--     <filter-class>org.springframework.web.filter.ForwardedHeaderFilter</filter-class> -->
+<!--     <init-param> -->
+<!--         <param-name>relativeRedirects</param-name> -->
+<!--         <param-value>true</param-value> -->
+<!--     </init-param> -->
+<!--   </filter> -->
+<!--   <filter-mapping> -->
+<!--     <filter-name>forwardedHeaderFilter</filter-name> -->
+<!--     <url-pattern>/*</url-pattern> -->
+<!--   </filter-mapping> -->
 
   <listener>
     <listener-class>org.springframework.web.context.ContextLoaderListener</listener-class>
@@ -105,5 +105,14 @@
   <filter-mapping>
     <filter-name>assemblyFilter</filter-name>
     <url-pattern>/rest/*</url-pattern>
+  </filter-mapping>
+  <filter>
+    <filter-name>instanceTrackerFilter</filter-name>
+    <filter-class>fr.cirad.web.filter.InstanceTrackerFilter</filter-class>
+  </filter>
+  <filter-mapping>
+    <!-- lets the instance tracker learn the public base-URL when enforcedWebapRootUrl is not set (no-op once known) -->
+    <filter-name>instanceTrackerFilter</filter-name>
+    <url-pattern>/*</url-pattern>
   </filter-mapping>
 </web-app>
