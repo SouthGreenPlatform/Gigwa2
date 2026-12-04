@@ -1,12 +1,15 @@
 package fr.cirad.security;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import fr.cirad.security.oidc.OidcClientRegistrationRepository;
 import fr.cirad.tools.AppConfig;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
@@ -26,7 +29,7 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 	@Autowired private TokenManager tokenManager;
 
 	@Autowired
-	private GigwaClientRegistrationRepository clientRegistrationRepository;
+	private OidcClientRegistrationRepository clientRegistrationRepository;
 
 	@Autowired
 	private AppConfig appConfig;
@@ -49,9 +52,12 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 	        return;
 	    }
 
-		if (authentication == null || authentication.getPrincipal() == null)
+		if (authentication == null || authentication.getPrincipal() == null) {
 			response.sendRedirect(defaultRedirect);
-		else if (authentication instanceof OAuth2AuthenticationToken) {
+			return;
+		}
+
+		if (authentication instanceof OAuth2AuthenticationToken) {
 			// OAuth2 logout
 			String registrationId = ((OAuth2AuthenticationToken) authentication).getAuthorizedClientRegistrationId();
 			ClientRegistration clientRegistration = clientRegistrationRepository.findByRegistrationId(registrationId);
@@ -62,16 +68,25 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 			}
 			if (logoutUrl != null) {
 				String redirect = appConfig.get("enforcedWebapRootUrl") + "/" + defaultRedirect;
-				response.sendRedirect(logoutUrl + "?post_logout_redirect_uri=" + redirect
-						+ "&client_id=" + clientRegistration.getClientId());
+				// Cognito's /logout endpoint expects "logout_uri" instead of the standard OIDC "post_logout_redirect_uri",
+				// otherwise it fails with "Required parameters missing".
+				String redirectParam = usesLogoutUri(clientRegistration) ? "logout_uri" : "post_logout_redirect_uri";
+				response.sendRedirect(logoutUrl + "?" + redirectParam + "=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8)
+						+ "&client_id=" + URLEncoder.encode(clientRegistration.getClientId(), StandardCharsets.UTF_8));
 			} else {
 				response.sendRedirect(defaultRedirect);
 			}
+			return;
 		}
-		else {
-			UserWithMethod user = (UserWithMethod)authentication.getPrincipal();
-			String redirect = methodRedirects.get(user.getMethod());
-			response.sendRedirect(redirect == null ? defaultRedirect : redirect);
-		}
+		UserWithMethod user = (UserWithMethod)authentication.getPrincipal();
+		String redirect = methodRedirects.get(user.getMethod());
+		response.sendRedirect(redirect == null ? defaultRedirect : redirect);
+	}
+	/**
+	 * Cognito's logout endpoint uses the non-standard {@code logout_uri} parameter. Detect it from the issuer
+	 */
+	private static boolean usesLogoutUri(ClientRegistration clientRegistration) {
+		String issuerUri = clientRegistration.getProviderDetails().getIssuerUri();
+		return(issuerUri != null && issuerUri.contains("cognito"));
 	}
 }

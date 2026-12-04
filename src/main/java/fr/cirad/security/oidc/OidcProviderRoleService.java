@@ -1,4 +1,4 @@
-package fr.cirad.security.ebs;
+package fr.cirad.security.oidc;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -6,7 +6,6 @@ import java.util.Locale;
 import java.util.ResourceBundle;
 import java.util.StringJoiner;
 
-import fr.cirad.security.ProviderRoleService;
 import fr.cirad.tools.Helper;
 import fr.cirad.web.controller.security.UserPermissionController;
 import org.apache.log4j.Logger;
@@ -25,9 +24,9 @@ import org.springframework.web.client.RestTemplate;
 
 import fr.cirad.security.base.IRoleDefinition;
 
-public class EbsRoleService implements ProviderRoleService {
+public class OidcProviderRoleService {
 
-    private static final Logger LOG = Logger.getLogger(EbsRoleService.class);
+    private static final Logger LOG = Logger.getLogger(OidcProviderRoleService.class);
     private static final String REQUIRED_ROLE = "GIGWA";
     private static final String ADMIN_ROLE = "ADMIN";
     private static final String DB_CREATOR_ROLE = "DB_CREATOR";
@@ -36,14 +35,16 @@ public class EbsRoleService implements ProviderRoleService {
     private static final String BASE_READER_ROLE = "BASE_READER";
     private static final String ROLES_BUNDLE = "roles";
 
+    public static final String PROFILE_UNAVAILABLE = "provider_profile_unavailable";
+    public static final String ROLE_NOT_FOUND = "gigwa_role_not_found";
+
     private final RestTemplate restTemplate = new RestTemplate();
     private final String profileUrl;
 
-    public EbsRoleService(String profileUrl) {
+    public OidcProviderRoleService(String profileUrl) {
         this.profileUrl = profileUrl == null ? "" : profileUrl.trim();
     }
 
-    @Override
     public List<GrantedAuthority> getAuthorities(OAuth2User user) {
         if (profileUrl.isEmpty())
             return List.of();
@@ -54,27 +55,27 @@ public class EbsRoleService implements ProviderRoleService {
         headers.setBearerAuth(oidcUser.getIdToken().getTokenValue());
         headers.setAccept(List.of(MediaType.APPLICATION_JSON));
 
-        EbsProfile profile;
+        OidcProviderRoleServiceResponse profile;
         try {
-            ResponseEntity<EbsProfile> response = restTemplate.exchange(profileUrl, HttpMethod.GET, new HttpEntity<>(headers), EbsProfile.class);
+            ResponseEntity<OidcProviderRoleServiceResponse> response = restTemplate.exchange(profileUrl, HttpMethod.GET, new HttpEntity<>(headers), OidcProviderRoleServiceResponse.class);
             profile = response.getBody();
         } catch (RestClientException e) {
             LOG.warn("Could not load EBS profile: " + e.getMessage());
             throw new AccessDeniedException(PROFILE_UNAVAILABLE);
         }
 
-        List<EbsProfile.Role> roles = profile == null ? null : profile.getRoles();
+        List<OidcProviderRoleServiceResponse.Role> roles = profile == null ? null : profile.getRoles();
         if (roles == null)
             throw new AccessDeniedException(ROLE_NOT_FOUND);
 
         List<GrantedAuthority> authorities = new ArrayList<>();
-        for (EbsProfile.Role role : roles) {
+        for (OidcProviderRoleServiceResponse.Role role : roles) {
             if (role == null || !REQUIRED_ROLE.equalsIgnoreCase(clean(role.getName())))
                 continue;
 
-            List<EbsProfile.DatabaseRole> dbRoles = role.getDbRoles();
+            List<OidcProviderRoleServiceResponse.DatabaseRole> dbRoles = role.getDbRoles();
             if (dbRoles != null) {
-                for (EbsProfile.DatabaseRole dbRole : dbRoles) {
+                for (OidcProviderRoleServiceResponse.DatabaseRole dbRole : dbRoles) {
                     if (dbRole == null)
                         continue;
                     String roleName = clean(dbRole.getRole()).toUpperCase(Locale.ROOT);
@@ -102,9 +103,9 @@ public class EbsRoleService implements ProviderRoleService {
             String level1Type = getLevel1EntityType(); //project
             if (level1Type == null)
                 continue;
-            List<EbsProfile.ProjectRole> projectRoles = role.getProjectRoles();
+            List<OidcProviderRoleServiceResponse.ProjectRole> projectRoles = role.getProjectRoles();
             if (projectRoles != null) {
-                for (EbsProfile.ProjectRole projectRole : projectRoles) {
+                for (OidcProviderRoleServiceResponse.ProjectRole projectRole : projectRoles) {
                     if (projectRole == null)
                         continue;
                     String studyDbId = clean(projectRole.getStudyDbId());

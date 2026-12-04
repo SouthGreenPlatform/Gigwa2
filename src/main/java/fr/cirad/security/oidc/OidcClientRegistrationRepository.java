@@ -1,6 +1,5 @@
-package fr.cirad.security;
+package fr.cirad.security.oidc;
 
-import fr.cirad.security.ebs.EbsRoleService;
 import fr.cirad.tools.AppConfig;
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,7 +17,7 @@ import java.net.URISyntaxException;
 import java.util.*;
 
 @Component
-public class GigwaClientRegistrationRepository implements ClientRegistrationRepository, Iterable<ClientRegistration> {
+public class OidcClientRegistrationRepository implements ClientRegistrationRepository, Iterable<ClientRegistration> {
     @Autowired
     private AppConfig appConfig;
 
@@ -31,16 +30,16 @@ public class GigwaClientRegistrationRepository implements ClientRegistrationRepo
     private static final List<String> DEFAULT_GITHUB_SCOPES = List.of("read:user","user:email");
     private static final String DEFAULT_BMS_SCOPES = "read";
 
-    private static final Logger LOG = Logger.getLogger(GigwaClientRegistrationRepository.class);
+    private static final Logger LOG = Logger.getLogger(OidcClientRegistrationRepository.class);
 
     /** config.properties key prefix for an OIDC provider definition. */
     private static final String PROVIDER_PREFIX = "oidcProvider_";
     /** Former prefix, still honoured (with a deprecation warning) for existing config.properties files. */
     private static final String LEGACY_PROVIDER_PREFIX = "oauth2config_";
 
-    private final Map<String, ProviderRoleService> roleServices = new HashMap<>();
+    private final Map<String, OidcProviderRoleService> roleServices = new HashMap<>();
 
-    public ProviderRoleService getRoleService(String registrationId) {
+    public OidcProviderRoleService getRoleService(String registrationId) {
         return roleServices.get(registrationId);
     }
 
@@ -81,7 +80,7 @@ public class GigwaClientRegistrationRepository implements ClientRegistrationRepo
                         registrationId, displayName, issuerUri, userNameAttribute, String.join(",", cr.getScopes())));
                 if (profileUrl != null) {
                     if ("ebs".equals(registrationId))
-                        roleServices.put(registrationId, new EbsRoleService(profileUrl));
+                        roleServices.put(registrationId, new OidcProviderRoleService(profileUrl));
                     else
                         LOG.warn("Profile URL configured for provider '" + registrationId + "' but no role service implementation exists for it: ignored");
                 }

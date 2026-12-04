@@ -18,7 +18,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.oauth2.core.oidc.user.OidcUserAuthority;
 import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.oauth2.core.user.OAuth2UserAuthority;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
@@ -55,9 +57,6 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 
 	@Autowired
 	private AppConfig appConfig;
-
-	@Autowired
-	private GigwaClientRegistrationRepository clientRegistrationRepository;
 
 	public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication) throws IOException, ServletException {
 		request.getSession().removeAttribute(LOGIN_ERROR_SESSION_KEY);
@@ -112,23 +111,9 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 				}
 			}
 
-			List<GrantedAuthority> providerAuthorities = new ArrayList();
-			ProviderRoleService providerRoleService = clientRegistrationRepository.getRoleService(registrationId);
-			if (providerRoleService != null) {
-				try {
-					providerAuthorities = providerRoleService.getAuthorities(oauth2User);
-				} catch (org.springframework.security.access.AccessDeniedException e) {
-					SecurityContextHolder.clearContext();
-					if (subjectOwner != null) {
-						// delete the existing user because he doesn't have access to gigwa anymore
-						userDetailsService.deleteUser(subjectOwner);
-					}
-					redirectToLogin(request, response, ProviderRoleService.PROFILE_UNAVAILABLE.equals(e.getMessage())
-							? "Unable to retrieve your roles from the identity provider. Please try again later."
-							: "Your account is not authorised to access Gigwa.");
-					return;
-				}
-			}
+			List<GrantedAuthority> providerAuthorities = oauthToken.getAuthorities().stream()
+					.filter(authority -> !(authority instanceof OidcUserAuthority) && !(authority instanceof OAuth2UserAuthority))
+					.collect(Collectors.toList());
 
 			if (subjectOwner != null) {
 				// The provider username or email may have changed.
@@ -163,15 +148,6 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 				}
 
 			}
-
-			String userId = subjectOwner != null ? subjectOwner.getUserId() : UserWithMethod.buildUserId(username, authMethod, subject);
-			UserDetails userDetails = userDetailsService.loadUserByUserId(userId);
-			Authentication newAuth = new UsernamePasswordAuthenticationToken(
-					userDetails,
-					null,
-					userDetails.getAuthorities()
-			);
-			SecurityContextHolder.getContext().setAuthentication(newAuth);
 
 			// Honour a page the user was trying to reach before being bounced to login, else go home.
 			SavedRequest savedRequest = requestCache.getRequest(request, response);

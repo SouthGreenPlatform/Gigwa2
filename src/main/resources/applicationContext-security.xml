@@ -47,7 +47,8 @@
         <secur:form-login login-page="/login.do" authentication-failure-url="/login.do?auth=failure" always-use-default-target="true" default-target-url="/index.jsp" authentication-success-handler-ref="authenticationSuccessHandler" />
 
         <secur:oauth2-login
-                client-registration-repository-ref="gigwaClientRegistrationRepository"
+                client-registration-repository-ref="oidcClientRegistrationRepository"
+                oidc-user-service-ref="gigwaOidcUserService"
                 authentication-success-handler-ref="authenticationSuccessHandler"
                 authentication-failure-handler-ref="oauth2AuthenticationFailureHandler"
                 login-page="/login.do"

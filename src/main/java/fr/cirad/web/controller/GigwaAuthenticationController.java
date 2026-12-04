@@ -15,7 +15,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 
-import fr.cirad.security.GigwaClientRegistrationRepository;
+import fr.cirad.security.oidc.OidcClientRegistrationRepository;
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -48,7 +48,7 @@ public class GigwaAuthenticationController  {
 	@Autowired private PasswordResetService passwordResetService;
 	@Autowired private GigwaAuthenticationSuccessHandler authenticationSuccessHandler;
 	@Autowired private AppConfig appConfig;
-	@Autowired private GigwaClientRegistrationRepository gigwaRegistrationRepository;
+	@Autowired private OidcClientRegistrationRepository gigwaRegistrationRepository;
 
 	@GetMapping(INITIATE_CAS_URL)
 	public String initiateCasLogin(HttpServletRequest request) {

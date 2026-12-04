@@ -6,6 +6,7 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import fr.cirad.security.oidc.OidcProviderRoleService;
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.AuthenticationException;
@@ -43,6 +44,11 @@ public class GigwaOAuth2AuthenticationFailureHandler implements AuthenticationFa
 			OAuth2Error error = oauth2Exception.getError();
 			String code = error.getErrorCode();
 			String description = error.getDescription();
+
+			if (OidcProviderRoleService.PROFILE_UNAVAILABLE.equals(code))
+				return "Unable to retrieve your roles from the identity provider. Please try again later.";
+			if (OidcProviderRoleService.ROLE_NOT_FOUND.equals(code))
+				return "Your account is not authorised to access Gigwa.";
 
 			StringBuilder message = new StringBuilder("Authentication failed");
 			if (code != null && !code.isBlank())

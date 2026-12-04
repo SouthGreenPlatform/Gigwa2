@@ -1,4 +1,4 @@
-package fr.cirad.security.ebs;
+package fr.cirad.security.oidc;
 
 import java.util.List;
 
@@ -7,7 +7,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class EbsProfile {
+public class OidcProviderRoleServiceResponse {
 
     @JsonProperty("account")
     private String account;
