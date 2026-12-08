@@ -2,7 +2,7 @@
 $project_version = "2.13.1-RELEASE"
 $tomcat_version = "9.0.124"
 $mongodb_windows_file = "win32-x86_64-2012plus-4.2.25"
-$path_to_windows_jre = "zulu17.40.19-ca-jre17.0.6-win_x64"
+$path_to_windows_jre = "zulu17.70.201-ca-jre17.0.21.1-win_x64"
 
 $bundle_dir_win = "Gigwa_V${project_version}-Windows"
 
@@ -79,8 +79,8 @@ New-Item -ItemType Directory -Path "${bundle_dir_win}\logs" -Force
 # Add JRE to bundles
 New-Item -ItemType Directory -Path "${bundle_dir_win}\jre" -Force
 Expand-Archive -Path "${path_to_windows_jre}.zip" -DestinationPath "${bundle_dir_win}\jre"
-Move-Item -Path "${bundle_dir_win}\jre\zulu17.40.19-ca-jre17.0.6-win_x64\*" -Destination "${bundle_dir_win}\jre"
-Remove-Item -Path "${bundle_dir_win}\jre\zulu17.40.19-ca-jre17.0.6-win_x64"
+Move-Item -Path "${bundle_dir_win}\jre\zulu17.70.201-ca-jre17.0.21.1-win_x64\*" -Destination "${bundle_dir_win}\jre"
+Remove-Item -Path "${bundle_dir_win}\jre\zulu17.70.201-ca-jre17.0.21.1-win_x64"
 
 # Delete Tomcat's examples webapp
 Remove-Item -Path "${bundle_dir_win}\tomcat\webapps\examples" -Recurse -Force

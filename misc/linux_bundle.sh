@@ -4,7 +4,7 @@
 project_version="2.13.1-RELEASE"
 tomcat_version="9.0.124"
 mongodb_linux_file="linux-x86_64-ubuntu1804-4.2.25"
-path_to_ubuntu_jre="zulu17.40.19-ca-jre17.0.6-linux_x64.tar.gz"
+path_to_ubuntu_jre="zulu17.70.201-ca-jre17.0.21.1-linux_x64.tar.gz"
 
 bundle_dir_ubuntu="Gigwa_V${project_version}-Ubuntu"
 

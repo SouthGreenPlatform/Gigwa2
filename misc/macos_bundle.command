@@ -4,7 +4,7 @@
 project_version="2.13.1-RELEASE"
 tomcat_version="9.0.124"
 mongodb_osx_file="macos-x86_64-4.2.25"
-path_to_osx_jre="zulu17.40.19-ca-jre17.0.6-macosx_x64.tar.gz"
+path_to_osx_jre="zulu17.70.201-ca-jre17.0.21.1-macosx_x64.tar.gz"
 
 bundle_dir_osx="Gigwa_V${project_version}-OSX"
 

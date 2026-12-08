@@ -31,9 +31,17 @@ services:
 #    image: arm64v8/mongo:4.2.24
 #    platform: linux/arm64/v8
     restart: always
-    command: --profile 0 --slowms 60000 --storageEngine wiredTiger --wiredTigerCollectionBlockCompressor=zstd --directoryperdb --quiet
-    ports:
-      - 59393:27017 # You may amend the external port only (left hand side), which must match the above MONGO_PORT
+    command: --profile 0 --slowms 60000 --storageEngine wiredTiger --wiredTigerCollectionBlockCompressor=zstd --directoryperdb --quiet --networkMessageCompressors snappy,zstd
+#   The MongoDB port is deliberately not published: the tomcat service reaches MongoDB through the internal Docker network, including for dumps and restores.
+#   It must NEVER be reachable from anything else than the Gigwa application server.
+#   To reach MongoDB from this host (mongosh, Compass, a manual mongodump...), either run the tool inside the container (docker compose exec mongo ...)
+#   or uncomment the 2 lines below, which publish it on this host's loopback interface only (you may amend the external port, i.e. the middle value).
+#   If Tomcat runs on a different machine:
+#     - publish the port on this machine's private network address (e.g. 10.0.0.12:59393:27017) rather than on all interfaces
+#     - only allow the Tomcat machine's IP to connect to that port. Beware: Docker-published ports bypass ufw, so use the DOCKER-USER iptables chain, a network / cloud firewall, a VPN or an SSH tunnel
+#     - set MONGO_IP / MONGO_PORT accordingly on the Tomcat side, use strong credentials, and encrypt the link (TLS, VPN or tunnel) if it crosses an untrusted network
+#    ports:
+#      - 127.0.0.1:59393:27017
     environment:
       MONGO_INITDB_ROOT_USERNAME: yourMongoRootUser
       MONGO_INITDB_ROOT_PASSWORD: yourMongoRootPassword
