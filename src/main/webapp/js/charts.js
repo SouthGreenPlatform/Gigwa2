@@ -23,9 +23,12 @@ let chartJsonKeys;
 let colorTab = ['#396AB1', '#DA7C30', '#3E9651', '#CC2529', '#535154', '#6B4C9A', '#922428', '#948B3D'];
 var currentChartType = null;
 let progressTimeoutId = null;
+let chartRequestCount = 0;	// identifies the latest chart request: responses to earlier ones (superseded or aborted) are ignored
+let activeProgressPoll = null;	// identifies the current progress polling loop (see startProcess()): any other one stops at its next step
 var emptyResponseCountsByProcess = [];
 var cachedResults;
 var callSetIds = [], additionalCallSetIds = [];
+let displayedChartResult = null;	// the response the displayed chart was drawn from (may hold more series than are drawn)
 const chartTypes = new Map();
 let processID;
 
@@ -107,6 +110,7 @@ async function chartIndSelectionChanged() {
 		else {
 			if (currentChartType == "fst" && typeof areGroupsOverlapping != "undefined" && areGroupsOverlapping(groups)) {
 				alert("Fst groups are overlapping, please change selection!");
+				$('#indSelectionCount').html("&nbsp;");
 				$('#showChartButton').prop('disabled', true);
 				return;
 			}
@@ -214,8 +218,8 @@ function initializeChartDisplay() {
 					if ($("#plotGroupingSelectionMode").length == 1)
 						updateAvailableGroups();
 				},
-				buildCustomisation: function() {
-					if ($("input.showHideSeriesBox").length == 0)
+				buildCustomisation: function(fVcfFieldSeriesAvailable) {
+					if (!fVcfFieldSeriesAvailable)	// individuals only matter to VCF field series here
 						return "";
 
 					let groupingOptions = getGroupingOptions();
@@ -230,6 +234,61 @@ function initializeChartDisplay() {
 						(typeof getChartGroupSelectionDescTitle != "undefined" ? ' <img id="chartGroupSelectionDesc" style="cursor:pointer; cursor:hand;" src="images/magnifier.gif" title="' + getChartGroupSelectionDescTitle() + '"/>' : '') +
 						'<br/><select id="plotGroupingMetadataValues" multiple size="7" style="min-width:165px;" onchange="chartIndSelectionChanged();"></select>' +
 						'</div>');
+				}
+			}
+		},
+		{
+			key: "tstv",
+			value: {
+				displayName: "Ts/Tv ratio",
+				queryURLFunction: "getChartTsTvDataURL",
+				title: "Transition / transversion ratio of bi-allelic SNPs on sequence {{displayedSequence}}",
+				subtitle: "Transitions (A\u2194G, C\u2194T) divided by transversions among SNPs in an interval of size {{intervalSize}} around each point",
+				xAxisTitle: "Positions on selected sequence",
+				series: [{
+					name: "Ts/Tv ratio",
+					enableMarker: true
+				}, {
+					name: "SNPs in interval",
+					enableMarker: false,
+					lineWidth: 1
+				}],
+				variantType: "SNP",	// the variant type list is locked to it while this chart is selected
+				enableCondition: function() {
+					if ($("#chartVariantTypeList option[value='SNP']").length == 0)
+						return "The Ts/Tv ratio applies to SNPs, and the current selection holds none";
+				},
+				buildCustomisation: function() {	// alleles alone are involved (not genotypes): no individual selection to offer
+					return '<div class="col-md-3" title="Ts/Tv only depends on the alleles of SNPs, not on genotypes: it is the same whatever individuals are selected. Typical values are around 2.0-2.1 for whole-genome data, and higher in coding regions (~2.8-3.3 for exome data); markedly lower values may reveal false-positive SNP calls.">' +
+						'<b>Fade intervals with fewer than</b> <input type="number" id="tsTvMinTransversions" min="1" step="1" value="10" style="width:60px;" onchange="applyTsTvFading()" /> <b>transversions</b>, their ratio being unreliable: its precision mostly depends on the number of transversions (about &plusmn;50% with 5, &plusmn;35% with 10, &plusmn;25% with 20), whatever the number of SNPs' +
+						'<div class="margin-top">The dashed line shows the overall Ts/Tv ratio over the displayed range</div>' +
+						'</div>';
+				},
+				customiseSeries: function(seriesIndex, seriesOptions, axisOptions) {	// done before the chart is drawn, which redrawing it afterwards would double
+					if (seriesIndex == 1) {	// SNP counts: light columns, each covering its interval, behind the ratio's points
+						Object.assign(seriesOptions, { type: "column", opacity: .3, pointPadding: 0, groupPadding: 0, borderWidth: 0, zIndex: 0 });
+						return;
+					}
+
+					seriesOptions.zIndex = 1;
+					const overall = getTsTvTotals();
+					if (overall.transversions > 0) {
+						const ratio = (overall.snps - overall.transversions) / overall.transversions;
+						axisOptions.plotLines = [{
+							value: ratio,
+							color: "#CC0000",
+							dashStyle: "Dash",
+							width: 1,
+							zIndex: 3,
+							label: { text: "Overall Ts/Tv ratio: " + Highcharts.numberFormat(ratio, 2) + " (" + Highcharts.numberFormat(overall.snps, 0, ".", " ") + " SNPs)", align: "right", x: -5, style: { color: "#CC0000" } }
+						}];
+					}
+					// faded points are passed as objects: lift Highcharts' turboThreshold (1000 by default), above which such series are not drawn at all
+					seriesOptions.turboThreshold = 0;
+					seriesOptions.data = buildTsTvRatioData(seriesOptions.data);
+					seriesOptions.tooltip = { pointFormatter: function() {
+						return '<span style="color:' + this.series.color + '">\u25CF</span> ' + this.series.name + ': <b>' + Highcharts.numberFormat(this.y, 2) + '</b> (' + this.ts + ' transition' + (this.ts == 1 ? '' : 's') + ', ' + this.tv + ' transversion' + (this.tv == 1 ? '' : 's') + ')<br/>';
+					} };
 				}
 			}
 		},
@@ -432,12 +491,35 @@ function initializeChartDisplay() {
 	    '<div id="additionalCharts" style="display: none;"></div>'
 	);
 	let selectedSequences = getChartDistinctSequenceList(), selectedTypes = getChartDistinctTypes();
-	feedSequenceSelectAndLoadVariantTypeList(
-		selectedSequences == "" ? $('#Sequences').selectmultiple('option') : selectedSequences,
+	// unplaced variants (empty sequence name) cannot be charted along a sequence: leave them out (a selection holding only such variants
+	// leaves the list empty, rather than falling back to every sequence: note that [""] == "" in JavaScript)
+	const sequences = (selectedSequences == null || selectedSequences.length == 0 ? ($('#Sequences').selectmultiple('option') || []) : selectedSequences).filter(seq => isPlacedSequence(seq));
+	feedSequenceSelectAndLoadVariantTypeList(sequences,
 		selectedTypes == "" ? $('#variantTypes option').map(function() { return $(this).val(); }).get() : selectedTypes);
 
 	if ($("#plotGroupingMetadataValues").length > 0)
 		chartIndSelectionChanged();	// in case groups changed at the main UI level 
+}
+
+/** @return false for the empty sequence name that unplaced variants are attached to */
+function isPlacedSequence(seq) {
+	return seq != null && String(seq).trim() != "";
+}
+
+const UNPLACED_ONLY_MESSAGE = "The current selection only holds unplaced variants (with no sequence): charts, which are drawn along a sequence, cannot be displayed for them.";
+
+/** @return the sequence selected for charts, or null (after telling the user) if there is none, i.e. if only unplaced variants are selected */
+function getChartSequence() {
+	const seq = $("select#chartSequenceList").val();
+	if (isPlacedSequence(seq))
+		return seq;
+	showUnplacedOnlyMessage();
+	alert(UNPLACED_ONLY_MESSAGE);
+	return null;
+}
+
+function showUnplacedOnlyMessage() {
+	$("#densityChartArea").html($("<p style='margin:20px; font-weight:bold;'></p>").text(UNPLACED_ONLY_MESSAGE));
 }
 
 function getGroupingOptions() {
@@ -461,6 +543,8 @@ function feedSequenceSelectAndLoadVariantTypeList(sequences, types) {
 		'Variant type: <select id="chartVariantTypeList" style="height: 25px;" onchange="if (options.length > 2) loadChart();"><option value="">ANY</option></select>' +
 		'</div></form>');
 	$(headerHtml).insertBefore('div#densityChartArea');
+	for (let key in types)	// before evaluating enable conditions, which may depend on them
+		$("#chartVariantTypeList").append("<option value='" + types[key] + "'>" + types[key] + "</option>");
 
 	let allowedCharts = [];
 	for (const [key, info] of chartTypes) {
@@ -479,9 +563,10 @@ function feedSequenceSelectAndLoadVariantTypeList(sequences, types) {
 	const chartInfo = chartTypes.get(currentChartType);
 
 	for (let key in sequences)
-		$("#chartSequenceList").append("<option value='" + sequences[key] + "'>" + sequences[key] + "</option>");
-	for (let key in types)
-		$("#chartVariantTypeList").append("<option value='" + types[key] + "'>" + types[key] + "</option>");
+		if (isPlacedSequence(sequences[key]))
+			$("#chartSequenceList").append("<option value='" + sequences[key] + "'>" + sequences[key] + "</option>");
+	if ($("#chartSequenceList option").length == 0)
+		showUnplacedOnlyMessage();
 }
 
 function buildCustomisationDiv(chartInfo) {
@@ -524,8 +609,8 @@ function buildCustomisationDiv(chartInfo) {
 	customisationDivHTML += '<div id="chartTypeCustomisationOptions">';
 	customisationDivHTML += vcfMetadataSelectionHTML;
 
-	if (chartInfo.buildCustomisation !== undefined)
-		customisationDivHTML += chartInfo.buildCustomisation();
+	if (chartInfo.buildCustomisation !== undefined)	// told whether VCF field series are offered: they are not in the page yet, so it cannot look them up
+		customisationDivHTML += chartInfo.buildCustomisation(vcfMetadataSelectionHTML != "");
 	customisationDivHTML += '</div>'
 
 	$("div#chartContainer div#additionalCharts").html(customisationDivHTML + "</div></div>");
@@ -544,17 +629,10 @@ function updateChartWidth() {
     chartContainer.style.whiteSpace = 'nowrap';
 
     if (chart) {
+        // Ensure the x-axis covers the full range of data (redrawn by setSize() below: each redraw takes seconds with thousands of points)
+        chart.xAxis[0].setExtremes(null, null, false, false);
         chart.setSize(requiredWidth, null, false);
         chart.reflow();
-        // Ensure the x-axis covers the full range of data
-        const xAxis = chart.xAxis[0];
-        xAxis.setExtremes(null, null, true, false);
-        // Set marginRight to 0 to ensure the plot area extends to the edge
-        chart.update({
-            chart: {
-                marginRight: 0
-            }
-        });
     }
 }
 
@@ -582,6 +660,26 @@ function getIntervalCountFromLocalStorage() {
 		return 1000;	// default
 }
 
+/**
+ * Locks the variant type list to the given type, for charts only applying to it, or (if undefined) unlocks it,
+ * restoring the type selected before it was locked
+ */
+function restrictChartVariantType(variantType) {
+	const typeSelect = $("#chartVariantTypeList");
+	if (variantType !== undefined) {
+		if (typeSelect.data("unrestrictedValue") === undefined)
+			typeSelect.data("unrestrictedValue", typeSelect.val());
+		typeSelect.find("option").each(function() { $(this).prop("disabled", this.value != variantType); });
+		typeSelect.val(variantType);
+	} else {
+		typeSelect.find("option").prop("disabled", false);
+		if (typeSelect.data("unrestrictedValue") !== undefined) {
+			typeSelect.val(typeSelect.data("unrestrictedValue"));
+			typeSelect.removeData("unrestrictedValue");
+		}
+	}
+}
+
 function applyChartType() {
 	cachedResults = {};
 	currentChartType = $("#chartTypeList").val();
@@ -590,6 +688,7 @@ function applyChartType() {
 	if (chartInfo.enableCondition !== undefined) {
 		const failMessage = chartInfo.enableCondition();
 		if (failMessage !== undefined) {
+			restrictChartVariantType(undefined);
 			$("#additionalCharts").hide();
 			$("#densityChartArea").html("<h3>Chart type unavailable</h3><p>" + failMessage + "</p></h3>");
 			return;
@@ -597,6 +696,7 @@ function applyChartType() {
 			$("#densityChartArea").empty();
 		}
 	}
+	restrictChartVariantType(chartInfo.variantType);
 	$("#additionalCharts").show();
 
 	if (chart != null) {
@@ -633,6 +733,10 @@ function displayChart(minPos, maxPos) {
 			prevRanges.push([localmin, localmax]);
 	}
 
+	// a zoom level change (zooming in or out, or back to the whole sequence) brings the display width back to 1x: applied by updateChartWidth() once the new data is displayed
+	if (minPos != null || (localmin != null && !isNaN(localmin)))
+		$('#widthMultiplier').val(1);
+
 	localmin = parseInt(minPos);
 	localmax = parseInt(maxPos);
 
@@ -641,8 +745,9 @@ function displayChart(minPos, maxPos) {
 	var zoomApplied = minPos != null && maxPos != null;
 	$("#resetZoom").toggle(zoomApplied);
 
-	if (dataBeingLoaded)
-		abortOngoingOperation();
+	// the server tracks all of a client's chart requests under the same process ID: the new request must only be sent once the abort is
+	// acknowledged, otherwise the abort may reach the server after the new request started, and cancel it too
+	const pendingAbort = dataBeingLoaded ? abortOngoingOperation() : null;
 
 	if (chart != null) {
 		if (zoomApplied) {
@@ -664,7 +769,9 @@ function displayChart(minPos, maxPos) {
 	else
 		displayedRangeIntervalCount = tempValue;
 
-	var displayedSequence = $("select#chartSequenceList").val();
+	var displayedSequence = getChartSequence();
+	if (displayedSequence == null)
+		return;
 	var displayedVariantType = $("select#chartVariantTypeList").val();
 	var dataPayLoad = buildChartDataPayLoad(displayedSequence, displayedVariantType);
 	if (dataPayLoad === null)
@@ -672,11 +779,18 @@ function displayChart(minPos, maxPos) {
 
 	calculateObjectHash(dataPayLoad)
 		.then(hash => {
+			const requestNumber = ++chartRequestCount;
 			processAborted = false;
 			let cachedResult = cachedResults[hash];
-			if (cachedResult != null)
+			if (cachedResult != null) {
 				displayResult(chartInfo, cachedResult, displayedVariantType, displayedSequence);
-			else {
+			}
+			else $.when(pendingAbort).always(function() {
+				if (requestNumber != chartRequestCount)
+					return;	// superseded while waiting for the abort
+
+				processAborted = false;	// set by the abort's acknowledgement
+				let progressPoll;	// set below, before any callback may run
 				$.ajax({
 					url: chartInfo.queryURL + (processID == null ? "" : ("?processID=" + processID)),
 					type: "POST",
@@ -684,19 +798,21 @@ function displayChart(minPos, maxPos) {
 					headers: buildHeader(token, $('#assembly').val(), $('#workWithSamples').is(':checked')),
 					data: JSON.stringify(dataPayLoad),
 					success: function(jsonResult) {
-						if (jsonResult.length == 0)
-							return; // probably aborted
+						if (requestNumber != chartRequestCount || jsonResult == null || jsonResult.length == 0)
+							return; // superseded or aborted
 
 						cachedResults[hash] = jsonResult;
 						displayResult(chartInfo, jsonResult, displayedVariantType, displayedSequence);
 					},
 					error: function(xhr, ajaxOptions, thrownError) {
-						if (!processAborted)
+						if (requestNumber == chartRequestCount && !processAborted)
 							handleError(xhr, thrownError);
+						if (progressPoll === activeProgressPoll)
+							finishProcess();	// the server may not have been able to report the failure via the progress (otherwise the UI would keep waiting), unless another chart was launched meanwhile
 					}
 				});
-				startProcess(processID);
-			}
+				progressPoll = startProcess(processID);
+			});
 		})
 		.catch(error => {
 			console.error(error);
@@ -729,10 +845,13 @@ function adler32(str) {
 
 function displayResult(chartInfo, jsonResult, displayedVariantType, displayedSequence) {
 	//console.log(Object.keys(cachedResults));
-	for (const key in jsonResult)	// for some reason HighCharts seems to fail (showing no graph at all) when fed with too many NaN values: replace them with null
-		if (jsonResult[key] === "NaN" || (typeof value === 'number' && isNaN(value)))
-			jsonResult[key]  = null;
+	// for some reason HighCharts seems to fail (showing no graph at all) when fed with too many NaN values: replace them with null (in each series of multi-series results)
+	for (const seriesResult of (chartInfo.series.length == 1 ? [jsonResult] : jsonResult))
+		for (const key in seriesResult)
+			if (seriesResult[key] === "NaN" || (typeof seriesResult[key] === 'number' && isNaN(seriesResult[key])))
+				seriesResult[key] = null;
 	
+	displayedChartResult = jsonResult;
 	chartJsonKeys = chartInfo.series.length == 1 ? Object.keys(jsonResult) : Object.keys(jsonResult[0]);	
 	var intervalSize = parseInt(chartJsonKeys[1]) - parseInt(chartJsonKeys[0]);
 
@@ -745,7 +864,8 @@ function displayResult(chartInfo, jsonResult, displayedVariantType, displayedSeq
 		chart: {
 			type: 'spline',
 			reflow: false,
-			zoomType: 'x'
+			zoomType: 'x',
+			marginRight: 0	// lets the plot area extend to the edge
 		},
 		title: {
 			text: chartInfo.title.replace("{{totalVariantCount}}", totalVariantCount).replace("{{displayedVariantType}}", displayedVariantType).replace("{{displayedSequence}}", displayedSequence),
@@ -757,19 +877,17 @@ function displayResult(chartInfo, jsonResult, displayedVariantType, displayedSeq
 			align: 'left',
 			x: 60,
 		},
-		legend: {
-		    floating: true,
-		    align: 'left',
-			x: 280,
+		legend: {	// not floating, so that Highcharts reserves room for it below the axis title, whatever the number and length of series names;
+					// kept clear of the "Display width" selector laid over the chart's bottom left corner (items wrap onto several lines if needed)
+			align: 'right',
+			verticalAlign: 'bottom',
+			width: Math.max(200, $('#densityChartArea').width() - 230),
 		},
 		xAxis: {
 			categories: chartJsonKeys,
 			title: {
 				text: chartInfo.xAxisTitle,
-				align: 'low',
-				offset: 70,
-				x: 500,
-				y: -5,
+				align: 'high',
 			},
 			events: {
 				afterSetExtremes: function(e) {
@@ -872,16 +990,15 @@ function displayResult(chartInfo, jsonResult, displayedVariantType, displayedSeq
 		for (let key of chartJsonKeys)
 			seriesValues.push(seriesData[key]);
 
-		chart.addAxis({
+		const axisOptions = {
 			id: series.name,
 			title: {
 				text: undefined,  //series.yAxisTitle,
 			},
 			lineWidth: 3,
 			lineColor: colorTab[seriesIndex],
-		});
-
-		chart.addSeries({
+		};
+		const seriesOptions = {
 			name: series.name,
 			marker: {
 				enabled: series.enableMarker,
@@ -890,7 +1007,13 @@ function displayResult(chartInfo, jsonResult, displayedVariantType, displayedSeq
 			color: colorTab[seriesIndex],
 			data: seriesValues,
 			yAxis: series.name,
-		});
+		};
+		if (chartInfo.customiseSeries !== undefined)
+			chartInfo.customiseSeries(parseInt(seriesIndex), seriesOptions, axisOptions);
+
+		// no redraw yet: with thousands of points (and their markers), each one takes seconds, and updateChartWidth() below redraws anyway
+		chart.addAxis(axisOptions, false, false);
+		chart.addSeries(seriesOptions, false);
 	}
 
 	$("div#chartContainer div#additionalCharts").toggle(!isNaN(intervalSize));
@@ -911,6 +1034,8 @@ function addMetadataSeries(minPos, maxPos, fieldName, colorIndex) {
 	localmax = maxPos;
 
 	var displayedSequence = $("select#chartSequenceList").val();
+	if (!isPlacedSequence(displayedSequence))
+		return;	// the main chart was refused already
 	var displayedVariantType = $("select#chartVariantTypeList").val();
 	var dataPayLoad = buildChartDataPayLoad(displayedSequence, displayedVariantType);
 	dataPayLoad["vcfField"] = fieldName;
@@ -980,10 +1105,20 @@ function startProcess(processID) {
 
 	$("#showChartButton").removeClass("btn-success").addClass("btn-danger").html("Abort");
 
-	progressTimeoutId = setTimeout(function() { checkChartLoadingProgress(processID); }, minimumProcessQueryIntervalUnit);
+	// clearing the pending timeout is not enough to stop a previous loop, whose request may be in flight: it stops when superseded
+	const progressPoll = {};
+	activeProgressPoll = progressPoll;
+	progressTimeoutId = setTimeout(function() { checkChartLoadingProgress(processID, progressPoll); }, minimumProcessQueryIntervalUnit);
+	return progressPoll;
 }
 
 function finishProcess() {
+	activeProgressPoll = null;	// stops the polling loop, including a request in flight
+	if (progressTimeoutId != null) {
+		clearTimeout(progressTimeoutId);
+		progressTimeoutId = null;
+	}
+
 	if (dataBeingLoaded) {
 		dataBeingLoaded = false;
 
@@ -993,17 +1128,14 @@ function finishProcess() {
 		$("#chartSequenceList").prop("disabled", false);
 		$("#chartVariantTypeList").prop("disabled", false);
 
-		if (progressTimeoutId != null) {
-			clearTimeout(progressTimeoutId);
-			progressTimeoutId = null;
-		}
-
 		$("#showChartButton").addClass("btn-success").removeClass("btn-danger").html("Show");
 	}
 }
 
+/** @return the abort request (a promise) */
 function abortOngoingOperation() {
-	$.ajax({
+	chartRequestCount++;	// the response to the aborted request, if any, must be ignored
+	return $.ajax({
 		url: abortUrl + (processID == null ? "" : ("?processID=" + processID)),
 		type: "DELETE",
 		headers: buildHeader(token, $('#assembly').val(), $('#workWithSamples').is(':checked')),
@@ -1020,7 +1152,16 @@ function abortOngoingOperation() {
 	});
 }
 
-function checkChartLoadingProgress(processID) {
+/**
+ * @param progressPoll the polling loop this call belongs to (see startProcess()): the loop stops as soon as it is no longer the active one,
+ * otherwise it would keep polling, and could even end the newer process' display (finishProcess())
+ */
+function checkChartLoadingProgress(processID, progressPoll) {
+	const isSuperseded = () => progressPoll !== undefined && progressPoll !== activeProgressPoll;
+	const scheduleNextCheck = () => progressTimeoutId = setTimeout(function() { checkChartLoadingProgress(processID, progressPoll); }, minimumProcessQueryIntervalUnit);
+	if (isSuperseded())
+		return;
+
 	let useToken = processID == null;
 	if (useToken)
 		processID = token;
@@ -1030,6 +1171,9 @@ function checkChartLoadingProgress(processID) {
 		contentType: "application/json;charset=utf-8",
 		headers: buildHeader(token, $('#assembly').val()),
 		success: function(jsonResult, textStatus, jqXHR) {
+			if (isSuperseded())
+				return;
+
 			if (jsonResult == null && (typeof processAborted == "undefined" || !processAborted)) {
 				if (emptyResponseCountsByProcess[processID] == null)
 					emptyResponseCountsByProcess[processID] = 1;
@@ -1040,7 +1184,7 @@ function checkChartLoadingProgress(processID) {
 					emptyResponseCountsByProcess[processID] = null;
 				}
 				else
-					setTimeout(function() { checkChartLoadingProgress(processID); }, minimumProcessQueryIntervalUnit);
+					scheduleNextCheck();
 			}
 			else if (jsonResult != null && jsonResult['complete'] == true) {
 				emptyResponseCountsByProcess[processID] = null;
@@ -1063,7 +1207,7 @@ function checkChartLoadingProgress(processID) {
 				} else {
 					if (jsonResult != null)
 						$('div#densityLoadProgress').html(jsonResult['progressDescription']);
-					setTimeout(function() { checkChartLoadingProgress(processID); }, minimumProcessQueryIntervalUnit);
+					scheduleNextCheck();
 				}
 			}
 		},
@@ -1102,6 +1246,37 @@ function displayOrHideSeries(fieldName, isChecked, colorIndex) {
 		});
 		$('.showHideSeriesBox').prop('disabled', false);
 	}
+}
+
+/** @return the numbers of SNPs and transversions of the displayed Ts/Tv chart, per interval and in total */
+function getTsTvTotals() {
+	const snps = chartJsonKeys.map(key => displayedChartResult[1][key] || 0), transversions = chartJsonKeys.map(key => displayedChartResult[2][key] || 0);
+	return { snpsPerInterval: snps, transversionsPerInterval: transversions, snps: snps.reduce((a, b) => a + b, 0), transversions: transversions.reduce((a, b) => a + b, 0) };
+}
+
+/**
+ * @return the minimum number of transversions for an interval's Ts/Tv ratio not to be faded: the ratio's relative uncertainty being about
+ * sqrt(1/Ts + 1/Tv), it mostly depends on transversions, the fewer ones, so that this threshold means the same whatever the SNP density
+ */
+function getTsTvMinTransversions() {
+	const minTransversions = parseInt($("#tsTvMinTransversions").val());
+	return isNaN(minTransversions) || minTransversions < 1 ? 1 : minTransversions;
+}
+
+/** @return the Ts/Tv ratio series' points, faded for intervals holding too few transversions for their ratio to be reliable, and holding transition and transversion counts for the tooltip */
+function buildTsTvRatioData(ratios) {
+	const minTransversions = getTsTvMinTransversions();
+	const counts = getTsTvTotals(), fadedColor = Highcharts.color(colorTab[0]).setOpacity(.2).get();
+	return ratios.map((y, i) => ({ y: y, ts: counts.snpsPerInterval[i] - counts.transversionsPerInterval[i], tv: counts.transversionsPerInterval[i], color: counts.transversionsPerInterval[i] < minTransversions ? fadedColor : undefined }));
+}
+
+/** Applies a new minimum transversion count to the displayed Ts/Tv chart: re-fades the ratio series */
+function applyTsTvFading() {
+	if (chart === null || currentChartType != "tstv" || !Array.isArray(displayedChartResult) || displayedChartResult.length < 3)
+		return;
+	const ratioSeries = chart.series.find(s => s.name == chartTypes.get(currentChartType).series[0].name);
+	if (ratioSeries !== undefined)
+		ratioSeries.setData(buildTsTvRatioData(ratioSeries.yData), true, false, false);
 }
 
 function displayOrHideThreshold(isChecked) {

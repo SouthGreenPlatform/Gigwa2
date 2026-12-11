@@ -737,6 +737,7 @@ https://doi.org/10.1093/gigascience/giz051</pre>
 	var selectionMafDataURL = '<c:url value="<%= GigwaRestController.REST_PATH + GigwaRestController.BASE_URL + GigwaRestController.MAF_DATA_PATH %>" />';
 	var selectionMissingDataURL = '<c:url value="<%= GigwaRestController.REST_PATH + GigwaRestController.BASE_URL + GigwaRestController.MISSING_DATA_PATH %>" />';
 	var selectionHeterozygosityDataURL = '<c:url value="<%= GigwaRestController.REST_PATH + GigwaRestController.BASE_URL + GigwaRestController.HETZ_DATA_PATH %>" />';
+	var selectionTsTvDataURL = '<c:url value="<%= GigwaRestController.REST_PATH + GigwaRestController.BASE_URL + GigwaRestController.TSTV_DATA_PATH %>" />';
 	var distinctSequencesInSelectionURL = '<c:url value="<%= GigwaRestController.REST_PATH + GigwaRestController.BASE_URL + GigwaRestController.DISTINCT_SEQUENCE_SELECTED_PATH %>" />';
 	var tokenURL = '<c:url value="<%=GigwaRestController.REST_PATH + GigwaRestController.BASE_URL + GigwaRestController.GET_SESSION_TOKEN%>"/>';
 	var clearTokenURL = '<c:url value="<%=GigwaRestController.REST_PATH + GigwaRestController.BASE_URL + GigwaRestController.CLEAR_TOKEN_PATH%>" />';
@@ -3323,6 +3324,10 @@ https://doi.org/10.1093/gigascience/giz051</pre>
     function getChartHeterozygosityDataURL() {
  		return selectionHeterozygosityDataURL;
  	}
+    
+    function getChartTsTvDataURL() {
+ 		return selectionTsTvDataURL;
+    }
     
     function getChartFstDataURL() {
  		return selectionFstDataURL;

@@ -253,6 +253,7 @@ public class GigwaRestController extends ControllerInterface {
 	static public final String MAF_DATA_PATH = "/mafData";
 	static public final String MISSING_DATA_PATH = "/missingData";
 	static public final String HETZ_DATA_PATH = "/heterozygosityData";
+	static public final String TSTV_DATA_PATH = "/tsTvData";
 	static public final String IGV_DATA_PATH = "/igvData";
 	static public final String IGV_GENOME_CONFIG_PATH = "/igvGenomeConfig";
 	static public final String VCF_FIELD_PLOT_DATA_PATH = "/vcfFieldPlotData";
@@ -743,6 +744,43 @@ public class GigwaRestController extends ControllerInterface {
 			if (tokenManager.canUserReadDB(token, info[0])) {
 				gdr.setRequest(request);
 				return vizService.selectionDensity(gdr, token);
+			} else {
+				build403Response(resp);
+				return null;
+			}
+		} catch (ObjectNotFoundException e) {
+			build404Response(resp);
+			return null;
+		}
+	}
+
+	/**
+	 * get transition / transversion ratio data
+	 *
+	 * @param request
+	 * @param resp
+	 * @param gdr
+	 * @param progressToken
+	 * @return a list of 3 Map<Long, Double>: the Ts/Tv ratio (NaN where undefined), the number of SNPs it relies on, and the number of transversions among them
+	 * @throws Exception
+	 */
+	@ApiOperation(authorizations = { @Authorization(value = "AuthorizationToken") }, value = TSTV_DATA_PATH, notes = "get transition / transversion ratio data from selected SNPs")
+	@ApiResponses(value = { @ApiResponse(code = 200, message = "Success"),
+			@ApiResponse(code = 400, message = "wrong parameters"),
+			@ApiResponse(code = 401, message = "you don't have rights on this database, please log in") })
+	@ApiIgnore
+	@RequestMapping(value = BASE_URL + TSTV_DATA_PATH, method = RequestMethod.POST, produces = "application/json", consumes = "application/json")
+	public List<Map<Long, Double>> getTsTvData(HttpServletRequest request, HttpServletResponse resp, @RequestBody MgdbChartRequest gdr, @RequestParam(value = "progressToken", required = false) final String progressToken) throws Exception {
+		if (gdr.getDisplayedVariantType() != null && !"SNP".equals(gdr.getDisplayedVariantType())) {
+			build400Response(resp, "Ts/Tv ratio only applies to SNPs");
+			return null;
+		}
+		String[] info = gdr.getVariantSetId().split(Helper.ID_SEPARATOR);
+		String token = progressToken != null ? progressToken : tokenManager.readToken(request);
+		try {
+			if (tokenManager.canUserReadDB(token, info[0])) {
+				gdr.setRequest(request);
+				return vizService.selectionTsTv(gdr, token);
 			} else {
 				build403Response(resp);
 				return null;
