@@ -67,7 +67,7 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 				logoutUrl = (String) metadata.get("end_session_endpoint");
 			}
 			if (logoutUrl != null) {
-				String redirect = appConfig.get("enforcedWebapRootUrl") + "/" + defaultRedirect;
+				String redirect = appConfig.get("enforcedWebapRootUrl");
 				// Cognito's /logout endpoint expects "logout_uri" instead of the standard OIDC "post_logout_redirect_uri",
 				// otherwise it fails with "Required parameters missing".
 				String redirectParam = usesLogoutUri(clientRegistration) ? "logout_uri" : "post_logout_redirect_uri";
