@@ -60,20 +60,7 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 		if (authentication instanceof OAuth2AuthenticationToken) {
 			// OAuth2 logout
 			String registrationId = ((OAuth2AuthenticationToken) authentication).getAuthorizedClientRegistrationId();
-			ClientRegistration clientRegistration = clientRegistrationRepository.findByRegistrationId(registrationId);
-			String logoutUrl = null;
-			if (clientRegistration != null) {
-				Map<String, Object> metadata = clientRegistration.getProviderDetails().getConfigurationMetadata();
-				logoutUrl = (String) metadata.get("end_session_endpoint");
-			}
-			if (logoutUrl != null) {
-				String redirect = appConfig.get("enforcedWebapRootUrl");
-				// Cognito's /logout endpoint expects "logout_uri" instead of the standard OIDC "post_logout_redirect_uri",
-				// otherwise it fails with "Required parameters missing".
-				String redirectParam = usesLogoutUri(clientRegistration) ? "logout_uri" : "post_logout_redirect_uri";
-				response.sendRedirect(logoutUrl + "?" + redirectParam + "=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8)
-						+ "&client_id=" + URLEncoder.encode(clientRegistration.getClientId(), StandardCharsets.UTF_8));
-			} else {
+			if (!redirectToOidcProviderLogout(registrationId, response)) {
 				response.sendRedirect(defaultRedirect);
 			}
 			return;
@@ -88,5 +75,23 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 	private static boolean usesLogoutUri(ClientRegistration clientRegistration) {
 		String issuerUri = clientRegistration.getProviderDetails().getIssuerUri();
 		return(issuerUri != null && issuerUri.contains("cognito"));
+	}
+
+	/**
+	 * Call logout oidc service
+	 */
+	public boolean redirectToOidcProviderLogout(String registrationId, HttpServletResponse response) throws IOException {
+		ClientRegistration clientRegistration = clientRegistrationRepository.findByRegistrationId(registrationId);
+		if (clientRegistration == null)
+			return false;
+
+		String logoutUrl = (String) clientRegistration.getProviderDetails().getConfigurationMetadata().get("end_session_endpoint");
+		if (logoutUrl == null)
+			return false;
+		// Cognito's /logout endpoint expects "logout_uri" instead of the standard OIDC "post_logout_redirect_uri",
+		String redirectParam = usesLogoutUri(clientRegistration) ? "logout_uri" : "post_logout_redirect_uri";
+		response.sendRedirect(logoutUrl + "?" + redirectParam + "=" + URLEncoder.encode(appConfig.get("enforcedWebapRootUrl"), StandardCharsets.UTF_8)
+				+ "&client_id=" + URLEncoder.encode(clientRegistration.getClientId(), StandardCharsets.UTF_8));
+		return true;
 	}
 }

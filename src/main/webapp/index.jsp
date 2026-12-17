@@ -19,6 +19,15 @@
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core"%>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions"%>
 
+<%-- If oidc provider logout return to the webapp root with login error pending, forward to the login page --%>
+<%
+	javax.servlet.http.HttpSession s = request.getSession(false);
+	if (s != null && s.getAttribute(fr.cirad.security.GigwaAuthenticationSuccessHandler.LOGIN_ERROR_SESSION_KEY) != null) {
+		response.sendRedirect(request.getContextPath() + "/login.do");
+		return;
+	}
+%>
+
 <%
 	String appVersion = fr.cirad.configuration.SwaggerConfig.getGigwaVersion();
 	String[] splitAppVersion = appVersion == null ? new String[] {""} : appVersion.split("-");
