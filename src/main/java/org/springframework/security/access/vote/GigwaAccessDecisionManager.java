@@ -20,15 +20,20 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
+import javax.servlet.http.HttpSession;
+
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDecisionVoter;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.ConfigAttribute;
 import org.springframework.security.access.vote.AffirmativeBased;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.FilterInvocation;
 import org.springframework.stereotype.Component;
 
@@ -61,13 +66,25 @@ public class GigwaAccessDecisionManager extends AffirmativeBased
     public void decide(Authentication authentication, Object object, Collection<ConfigAttribute> configAttributes) throws AccessDeniedException
     {
     	if (object instanceof FilterInvocation)
-    	{    		
-    	    // not exactly sure how risky it is not to use the passed Authentication parameter, but the authorities Collection we get through getLoggedUserAuthorities provides us always up-to-date info (without need for re-authentication)
-    		final String token = tokenManager.readToken(((FilterInvocation) object).getHttpRequest());
-    		Authentication auth = tokenManager.getAuthenticationFromToken(token);
-    		Collection<? extends GrantedAuthority> authorities = auth != null ? userDao.getUserAuthorities(auth) : userDao.getLoggedUserAuthorities(); 
-
+    	{
     		FilterInvocation fi = (FilterInvocation) object;
+    		final String token = tokenManager.readToken(fi.getHttpRequest());
+    		Authentication auth = tokenManager.getAuthenticationFromToken(token);
+    		Collection<? extends GrantedAuthority> authorities;
+    		try {
+    			authorities = auth != null ? userDao.getUserAuthorities(auth) : userDao.getLoggedUserAuthorities();
+    		}
+    		catch (UsernameNotFoundException e) {
+    			LOG.warn("Stale authentication for deleted user, clearing security context");
+    			if (token != null)
+    				tokenManager.removeToken(token);
+    			SecurityContextHolder.clearContext();
+    			HttpSession session = fi.getRequest().getSession(false);
+    			if (session != null)
+    				session.invalidate();
+    			throw new InsufficientAuthenticationException("User no longer exists", e);
+    		}
+
     		String sModule = fi.getRequest().getParameter("module");
     		if (sModule != null && MongoTemplateManager.get(sModule) != null && !MongoTemplateManager.isModulePublic(sModule))
     		{
