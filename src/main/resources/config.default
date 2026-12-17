@@ -177,7 +177,6 @@ button shows and defaults to name as typed (so its case is kept)
 oauth client accept sending the "profile" scope)
 #  - profileUrl is optional (7th field) and currently used by EBS only to read Gigwa roles
 #  - callback URL to register with the provider: <enforcedWebapRootUrl>/login/oauth2/code/<name-lowercased>
-# (the former key prefix "oauth2config_" is still accepted, with a deprecation warning)
 
 # Optional CSV email-domain allowlist (empty = any):
 #oidcAllowedEmailDomains = cirad.fr, ird.fr

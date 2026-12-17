@@ -34,8 +34,6 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
 
     /** config.properties key prefix for an OIDC provider definition. */
     private static final String PROVIDER_PREFIX = "oidcProvider_";
-    /** Former prefix, still honoured (with a deprecation warning) for existing config.properties files. */
-    private static final String LEGACY_PROVIDER_PREFIX = "oauth2config_";
 
     private final Map<String, OidcProviderRoleService> roleServices = new HashMap<>();
 
@@ -47,11 +45,6 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
     public void init() throws RestClientException, URISyntaxException {
         HashMap<String, ClientRegistration> registrations = new HashMap<>();
         Map<String, String> providerEntries = new LinkedHashMap<>(appConfig.getPrefixed(PROVIDER_PREFIX));
-        Map<String, String> legacyEntries = appConfig.getPrefixed(LEGACY_PROVIDER_PREFIX);
-        if (!legacyEntries.isEmpty()) {
-            LOG.warn("config.properties keys " + LEGACY_PROVIDER_PREFIX + " are deprecated; rename them to " + PROVIDER_PREFIX);
-            legacyEntries.forEach(providerEntries::putIfAbsent);
-        }
 
         for (String discoveryEntry : providerEntries.values()) {
             // name;issuerUri;clientId;secret[;userNameAttribute[;displayName]]
