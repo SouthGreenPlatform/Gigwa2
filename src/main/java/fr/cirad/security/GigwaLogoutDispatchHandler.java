@@ -60,7 +60,7 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 		if (authentication instanceof OAuth2AuthenticationToken) {
 			// OAuth2 logout
 			String registrationId = ((OAuth2AuthenticationToken) authentication).getAuthorizedClientRegistrationId();
-			if (!redirectToOidcProviderLogout(registrationId, response)) {
+			if (!redirectToOidcProviderLogout(registrationId, response, clientRegistrationRepository, appConfig)) {
 				response.sendRedirect(defaultRedirect);
 			}
 			return;
@@ -80,7 +80,7 @@ public class GigwaLogoutDispatchHandler implements LogoutSuccessHandler {
 	/**
 	 * Call logout oidc service
 	 */
-	public boolean redirectToOidcProviderLogout(String registrationId, HttpServletResponse response) throws IOException {
+	public static boolean redirectToOidcProviderLogout(String registrationId, HttpServletResponse response, OidcClientRegistrationRepository clientRegistrationRepository, AppConfig appConfig) throws IOException {
 		ClientRegistration clientRegistration = clientRegistrationRepository.findByRegistrationId(registrationId);
 		if (clientRegistration == null)
 			return false;

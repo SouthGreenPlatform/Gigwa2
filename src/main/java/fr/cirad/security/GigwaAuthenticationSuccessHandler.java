@@ -7,6 +7,7 @@ import java.util.stream.Collectors;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
 
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +29,9 @@ import org.springframework.security.web.savedrequest.SavedRequest;
 import org.springframework.stereotype.Component;
 
 import fr.cirad.security.base.IRoleDefinition;
+import fr.cirad.security.oidc.OidcClientRegistrationRepository;
 import fr.cirad.tools.AppConfig;
+import static fr.cirad.web.controller.GigwaAuthenticationController.LOGIN_FORM_URL;
 
 @Component
 public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
@@ -36,8 +39,6 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 	private RequestCache requestCache = new HttpSessionRequestCache();
 
 	private static final Logger LOG = Logger.getLogger(GigwaAuthenticationSuccessHandler.class);
-
-	private static final String LOGIN_PAGE = "/login.do";
 
 	public static final String LOGIN_ERROR_SESSION_KEY = GigwaAuthenticationSuccessHandler.class.getName() + ".loginError";
 
@@ -58,6 +59,9 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 	@Autowired
 	private AppConfig appConfig;
 
+	@Autowired
+	private OidcClientRegistrationRepository clientRegistrationRepository;
+
 	public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication) throws IOException, ServletException {
 		request.getSession().removeAttribute(LOGIN_ERROR_SESSION_KEY);
 		if (authentication instanceof OAuth2AuthenticationToken oauthToken) {
@@ -76,13 +80,13 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 			try {
 				username = resolveUsername(registrationId, oauth2User);
 			} catch (Exception e) {
-				redirectToLogin(request, response, e.getMessage());
+				redirectToProviderLogoutOrLogin(request, response, registrationId, e.getMessage());
 				return;
 			}
 
 			if (username == null || username.isBlank()) {
 				LOG.warn("OAuth2 login via '" + registrationId + "' produced no usable username (attributes: " + oauth2User.getAttributes().keySet() + ")");
-				redirectToLogin(request, response, "Your identity provider did not return a usable username. Please contact the administrator.");
+				redirectToProviderLogoutOrLogin(request, response, registrationId, "Your identity provider did not return a usable username. Please contact the administrator.");
 				return;
 			}
 
@@ -94,7 +98,7 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
             try {
                 enforceEmailDomainAllowlist(email);
             } catch (AccessDeniedException e) {
-				redirectToLogin(request, response, e.getMessage());
+				redirectToProviderLogoutOrLogin(request, response, registrationId, e.getMessage());
 				return;
             }
 
@@ -106,7 +110,7 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 					subjectOwner = userDetailsService.getUserWithMethodByMethodAndSubject(authMethod, subject);
 				} catch (IllegalArgumentException ex) {
 					LOG.warn("Several accounts match method '" + authMethod + "' and subject '" + subject + "': " + ex.getMessage());
-					redirectToLogin(request, response, ex.getMessage());
+					redirectToProviderLogoutOrLogin(request, response, registrationId, ex.getMessage());
 					return;
 				}
 			}
@@ -127,7 +131,7 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 					userDetailsService.saveOrUpdateUser(username, "", authorities, subjectOwner.isEnabled(), authMethod, email, subject);
 				} catch (Exception ex) {
 					LOG.warn("Could not sync OAuth2 metadata for existing user '" + username + "': " + ex.getMessage());
-					redirectToLogin(request, response, ex.getMessage());
+					redirectToProviderLogoutOrLogin(request, response, registrationId, ex.getMessage());
 					return;
 				}
 
@@ -143,7 +147,7 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 
 				} catch (Exception ex) {
 					LOG.warn("Could not create OAuth2 user for sub " + subject + " and registry " + registrationId + ": " + ex.getMessage());
-					redirectToLogin(request, response, ex.getMessage());
+					redirectToProviderLogoutOrLogin(request, response, registrationId, ex.getMessage());
 					return;
 				}
 
@@ -166,6 +170,25 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 		}
     }
 
+	/**
+	 * Close the provider session so the user can pick another account, and land back on the Gigwa
+	 * login page with the error message. Falls back to a plain redirect to the login page when the
+	 * provider has no OIDC logout endpoint.
+	 */
+	private void redirectToProviderLogoutOrLogin(HttpServletRequest request, HttpServletResponse response, String registrationId, String message) throws IOException {
+		// Log out before storing the error, or the session gets invalidated later and the message is lost
+		SecurityContextHolder.clearContext();
+		HttpSession session = request.getSession(false);
+		if (session != null)
+			session.invalidate();
+
+		request.getSession().setAttribute(LOGIN_ERROR_SESSION_KEY,
+				message == null || message.isBlank() ? "Authentication failed." : message);
+		if (GigwaLogoutDispatchHandler.redirectToOidcProviderLogout(registrationId, response, clientRegistrationRepository, appConfig))
+			return;
+		redirectToLogin(request, response, message);
+	}
+
 	private void redirectToLogin(HttpServletRequest request, HttpServletResponse response, String message) throws IOException {
 		redirectToLogin(request, response, appConfig, message);
 	}
@@ -182,7 +205,7 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 		String base = enforcedRoot != null && !enforcedRoot.isBlank() && !enforcedRoot.startsWith("??")
 				? enforcedRoot.replaceAll("/+$", "")
 				: request.getContextPath();
-		response.sendRedirect(base + LOGIN_PAGE);
+		response.sendRedirect(base + LOGIN_FORM_URL);
 	}
 
 	/**

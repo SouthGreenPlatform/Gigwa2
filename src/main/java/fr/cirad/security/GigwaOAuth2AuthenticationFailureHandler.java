@@ -6,6 +6,7 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import fr.cirad.security.oidc.OidcClientRegistrationRepository;
 import fr.cirad.security.oidc.OidcProviderRoleService;
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +29,7 @@ public class GigwaOAuth2AuthenticationFailureHandler implements AuthenticationFa
 	private AppConfig appConfig;
 
 	@Autowired
-	private GigwaLogoutDispatchHandler logoutHandler;
+	private OidcClientRegistrationRepository clientRegistrationRepository;
 
 	@Override
 	public void onAuthenticationFailure(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception)
@@ -41,7 +42,7 @@ public class GigwaOAuth2AuthenticationFailureHandler implements AuthenticationFa
 			String uri = request.getRequestURI();
 			String registrationId = uri.substring(uri.lastIndexOf('/') + 1);
 			request.getSession().setAttribute(GigwaAuthenticationSuccessHandler.LOGIN_ERROR_SESSION_KEY, message + " Please contact " + registrationId + " administrator.");
-			if (logoutHandler.redirectToOidcProviderLogout(registrationId, response))
+			if (GigwaLogoutDispatchHandler.redirectToOidcProviderLogout(registrationId, response, clientRegistrationRepository, appConfig))
 				return;
 			request.getSession().removeAttribute(GigwaAuthenticationSuccessHandler.LOGIN_ERROR_SESSION_KEY);
 		}

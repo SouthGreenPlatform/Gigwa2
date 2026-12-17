@@ -42,7 +42,7 @@ public class GigwaAuthenticationController  {
 	public static final String LOGIN_LOST_PASSWORD_URL = "/lostPassword.do";
 	public static final String LOGIN_RESET_PASSWORD_URL = "/resetPassword.do";
 	private static final String LOGIN_CAS_URL = "/login/cas.do";
-	private static final String LOGIN_FORM_URL = "/login.do";
+	public static final String LOGIN_FORM_URL = "/login.do";
 	private static final String INITIATE_CAS_URL = "/initiateCasLogin.do";
 
 	@Autowired private PasswordResetService passwordResetService;
