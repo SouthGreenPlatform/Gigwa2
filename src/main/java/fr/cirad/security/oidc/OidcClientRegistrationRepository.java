@@ -47,10 +47,10 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
         Map<String, String> providerEntries = new LinkedHashMap<>(appConfig.getPrefixed(PROVIDER_PREFIX));
 
         for (String discoveryEntry : providerEntries.values()) {
-            // name;issuerUri;clientId;secret[;userNameAttribute[;displayName]]
+            // name;issuerUri;clientId;secret[;userNameAttribute[;displayName[;allowLogout[;profileUrl]]]]
             String[] parts = discoveryEntry.split(";", -1);
             if (parts.length < 3) {
-                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId[;secret[;userNameAttribute[;displayName]]]): " + discoveryEntry);
+                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId[;secret[;userNameAttribute[;displayName[;allowLogout[;profileUrl]]]]]): " + discoveryEntry);
                 continue;
             }
 
@@ -63,10 +63,13 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
             String clientSecret = parts.length >= 4 && !parts[3].isBlank() ? parts[3].trim() : null;
             String userNameAttribute = parts.length >= 5 && !parts[4].isBlank() ? parts[4].trim() : null;
             String displayName = parts.length >= 6 && !parts[5].isBlank() ? parts[5].trim() : providerName;
-            String profileUrl = parts.length >= 7 && !parts[6].isBlank() ? parts[6].trim() : null;
+            // allowLogout (7th field): only an explicit "true" keeps the provider's logout endpoint
+            // (end_session_endpoint); any other value or an absent field disables the IdP logout.
+            boolean disableLogout = parts.length >= 7 && !parts[6].isBlank() && parts[6].trim().equalsIgnoreCase("true");
+            String profileUrl = parts.length >= 8 && !parts[7].isBlank() ? parts[7].trim() : null;
 
             try {
-                ClientRegistration cr = createOAuth2ClientRegistration(registrationId, issuerUri, clientId, clientSecret, userNameAttribute, displayName);
+                ClientRegistration cr = createOAuth2ClientRegistration(registrationId, issuerUri, clientId, clientSecret, userNameAttribute, displayName, disableLogout);
                 registrations.put(registrationId, cr);
                 LOG.info(String.format(
                         "Registered OIDC provider '%s' (display '%s', issuer: %s, userNameAttribute: %s, scopes: %s)",
@@ -103,7 +106,7 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
 
     private ClientRegistration createOAuth2ClientRegistration(String registrationId, String issuerUri,
                                                               String clientId, String clientSecret, String userNameAttribute,
-                                                              String displayName)
+                                                              String displayName, boolean disableLogout)
             throws RestClientException {
 
         if ("github".equalsIgnoreCase(registrationId)) {
@@ -138,7 +141,7 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
         if (userNameAttribute != null)
             oidcScopes.add("profile");
 
-        return ClientRegistrations
+        ClientRegistration registration = ClientRegistrations
                 .fromOidcIssuerLocation(issuerUri)
                 .registrationId(registrationId)
                 .clientName(displayName)
@@ -149,5 +152,16 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
                 .userNameAttributeName(userNameAttribute != null ? userNameAttribute : DEFAULT_USER_NAME_ATTRIBUTE)
                 .redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
                 .build();
+
+        if (disableLogout) {
+            // Disable the identity-provider logout unless explicitly enabled: drop the logout endpoint
+            // discovered from the issuer so the login/logout handlers never redirect the user to it.
+            Map<String, Object> configurationMetadata = new HashMap<>(registration.getProviderDetails().getConfigurationMetadata());
+            configurationMetadata.remove("end_session_endpoint");
+            return ClientRegistration.withClientRegistration(registration)
+                    .providerConfigurationMetadata(configurationMetadata)
+                    .build();
+        }
+        return registration;
     }
 }
