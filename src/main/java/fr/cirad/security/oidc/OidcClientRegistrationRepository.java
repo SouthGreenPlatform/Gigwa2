@@ -73,10 +73,7 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
                         "Registered OIDC provider '%s' (display '%s', issuer: %s, userNameAttribute: %s, scopes: %s)",
                         registrationId, displayName, issuerUri, userNameAttribute, String.join(",", cr.getScopes())));
                 if (profileUrl != null) {
-                    if ("ebs".equals(registrationId))
-                        roleServices.put(registrationId, new OidcProviderRoleService(profileUrl));
-                    else
-                        LOG.warn("Profile URL configured for provider '" + registrationId + "' but no role service implementation exists for it: ignored");
+                    roleServices.put(registrationId, new OidcProviderRoleService(profileUrl));
                 }
             } catch (RuntimeException e) {
                 // Isolate a single misconfigured / unreachable provider so it does not abort application startup
