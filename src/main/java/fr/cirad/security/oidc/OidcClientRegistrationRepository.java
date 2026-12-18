@@ -35,6 +35,9 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
     /** config.properties key prefix for an OIDC provider definition. */
     private static final String PROVIDER_PREFIX = "oidcProvider_";
 
+    /** config.properties key prefix for an OIDC provider profile URL, suffixed with the registration id. */
+    private static final String PROFILE_URL_PREFIX = "oidcProfileUrl_";
+
     private final Map<String, OidcProviderRoleService> roleServices = new HashMap<>();
 
     public OidcProviderRoleService getRoleService(String registrationId) {
@@ -46,11 +49,13 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
         HashMap<String, ClientRegistration> registrations = new HashMap<>();
         Map<String, String> providerEntries = new LinkedHashMap<>(appConfig.getPrefixed(PROVIDER_PREFIX));
 
-        for (String discoveryEntry : providerEntries.values()) {
-            // name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout;profileUrl
+        for (String param: providerEntries.keySet()) {
+            // name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout
+            String key = param.split("_")[1];
+            String discoveryEntry = providerEntries.get(param);
             String[] parts = discoveryEntry.split(";", -1);
             if (parts.length < 3) {
-                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout;profileUrl): " + discoveryEntry);
+                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout): " + discoveryEntry);
                 continue;
             }
 
@@ -64,7 +69,10 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
             String userNameAttribute = parts.length >= 5 && !parts[4].isBlank() ? parts[4].trim() : null;
             String displayName = parts.length >= 6 && !parts[5].isBlank() ? parts[5].trim() : providerName;
             boolean disableLogout = parts.length >= 7 && !parts[6].isBlank() && parts[6].trim().equalsIgnoreCase("true");
-            String profileUrl = parts.length >= 8 && !parts[7].isBlank() ? parts[7].trim() : null;
+
+            if (appConfig.get(PROFILE_URL_PREFIX + key) != null) {
+                roleServices.put(registrationId, new OidcProviderRoleService(appConfig.get(PROFILE_URL_PREFIX + key).trim()));
+            }
 
             try {
                 ClientRegistration cr = createOAuth2ClientRegistration(registrationId, issuerUri, clientId, clientSecret, userNameAttribute, displayName, disableLogout);
@@ -72,9 +80,6 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
                 LOG.info(String.format(
                         "Registered OIDC provider '%s' (display '%s', issuer: %s, userNameAttribute: %s, scopes: %s)",
                         registrationId, displayName, issuerUri, userNameAttribute, String.join(",", cr.getScopes())));
-                if (profileUrl != null) {
-                    roleServices.put(registrationId, new OidcProviderRoleService(profileUrl));
-                }
             } catch (RuntimeException e) {
                 // Isolate a single misconfigured / unreachable provider so it does not abort application startup
                 LOG.error(String.format("Failed to register OIDC provider '%s' from issuer '%s': %s",

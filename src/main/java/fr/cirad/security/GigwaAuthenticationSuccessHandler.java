@@ -115,9 +115,14 @@ public class GigwaAuthenticationSuccessHandler extends SimpleUrlAuthenticationSu
 				}
 			}
 
-			List<GrantedAuthority> providerAuthorities = oauthToken.getAuthorities().stream()
-					.filter(authority -> !(authority instanceof OidcUserAuthority) && !(authority instanceof OAuth2UserAuthority))
-					.collect(Collectors.toList());
+			// Only providers with a profileUrl (role service) expose real Gigwa authorities; for the
+			// others the token only carries OAuth2 scopes (SCOPE_...) which must not be persisted as roles.
+			boolean roleServiceConfigured = clientRegistrationRepository.getRoleService(registrationId) != null;
+			List<GrantedAuthority> providerAuthorities = roleServiceConfigured
+					? oauthToken.getAuthorities().stream()
+							.filter(authority -> !(authority instanceof OidcUserAuthority) && !(authority instanceof OAuth2UserAuthority))
+							.collect(Collectors.toList())
+					: List.of();
 
 			if (subjectOwner != null) {
 				// The provider username or email may have changed.

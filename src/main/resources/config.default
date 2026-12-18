@@ -169,15 +169,15 @@ maxDistanceMatrixSize = 1E9
 # CSV list of domains (supporting wildcards) for which IGV.js will use a proxy to access genome / track files (workaround for CORS issues)
 igvProxiedDomains = jbrowse.southgreen.fr
 
-# OIDC login providers. Each oidcProvider_<n> is: name;issuerUri;clientId;[clientSecret];[userNameAttr];[displayName];[disableLogout];[profileUrl]
+# OIDC login providers. Each oidcProvider_<n> is: name;issuerUri;clientId;[clientSecret];[userNameAttr];[displayName];[disableLogout]
 #  - name is lowercased into the registration id / callback path;
 #  - issuerUri must expose /.well-known/openid-configuration
 #  - displayName (optional, 6th field) is what the login button shows and defaults to name as typed (so its case is kept)
 #  - userNameAttr is optional (default email, setting a userNameAttribute other than "email" automatically requires the
 oauth client accept sending the "profile" scope)
 #  - disableLogout is optional (7th field): Set to "true" to keep the provider's user session open when logging out from Gigwa.
-#  - profileUrl is optional (8th field) and currently used by EBS only to read Gigwa roles
 #  - callback URL to register with the provider: <enforcedWebapRootUrl>/login/oauth2/code/<name-lowercased>
+#  - a provider can read roles from an external profile endpoint via oidcProfileUrl_<n> (same index as its oidcProvider_<n> entry, see EBS example below)
 
 # Optional CSV email-domain allowlist (empty = any):
 #oidcAllowedEmailDomains = cirad.fr, ird.fr
@@ -198,5 +198,6 @@ oauth client accept sending the "profile" scope)
 # Github: Configure client in https://github.com/settings/apps
 #oidcProvider_5 = github;https://github.com/login/oauth;${GITHUB_CLIENT_ID};${GITHUB_CLIENT_SECRET}
 
-# EBS: requires profileUrl (profile endpoint used to read Gigwa roles)
-#oidcProvider_6 = ebs;https://cognito-idp.${COGNITO_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID};${EBS_CLIENT_ID};${EBS_CLIENT_SECRET};;;;profile_endpoint_url
+# EBS: requires oidcProfileUrl_6 (profile endpoint used to read Gigwa roles)
+#oidcProvider_6 = ebs;https://cognito-idp.${COGNITO_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID};${EBS_CLIENT_ID};${EBS_CLIENT_SECRET}
+#oidcProfileUrl_6 = profile_endpoint_url
