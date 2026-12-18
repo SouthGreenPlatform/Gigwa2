@@ -47,10 +47,10 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
         Map<String, String> providerEntries = new LinkedHashMap<>(appConfig.getPrefixed(PROVIDER_PREFIX));
 
         for (String discoveryEntry : providerEntries.values()) {
-            // name;issuerUri;clientId;secret[;userNameAttribute[;displayName[;allowLogout[;profileUrl]]]]
+            // name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout;profileUrl
             String[] parts = discoveryEntry.split(";", -1);
             if (parts.length < 3) {
-                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId[;secret[;userNameAttribute[;displayName[;allowLogout[;profileUrl]]]]]): " + discoveryEntry);
+                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout;profileUrl): " + discoveryEntry);
                 continue;
             }
 
@@ -63,8 +63,6 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
             String clientSecret = parts.length >= 4 && !parts[3].isBlank() ? parts[3].trim() : null;
             String userNameAttribute = parts.length >= 5 && !parts[4].isBlank() ? parts[4].trim() : null;
             String displayName = parts.length >= 6 && !parts[5].isBlank() ? parts[5].trim() : providerName;
-            // allowLogout (7th field): only an explicit "true" keeps the provider's logout endpoint
-            // (end_session_endpoint); any other value or an absent field disables the IdP logout.
             boolean disableLogout = parts.length >= 7 && !parts[6].isBlank() && parts[6].trim().equalsIgnoreCase("true");
             String profileUrl = parts.length >= 8 && !parts[7].isBlank() ? parts[7].trim() : null;
 
