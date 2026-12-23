@@ -50,12 +50,15 @@ public class OidcClientRegistrationRepository implements ClientRegistrationRepos
         Map<String, String> providerEntries = new LinkedHashMap<>(appConfig.getPrefixed(PROVIDER_PREFIX));
 
         for (String param: providerEntries.keySet()) {
-            // name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout
             String key = param.split("_")[1];
             String discoveryEntry = providerEntries.get(param);
+            if (discoveryEntry == null || discoveryEntry.isBlank())
+                continue;
+
+            // name;issuerUri;clientId;secret;userNameAttribute;displayName;disableLogout
             String[] parts = discoveryEntry.split(";", -1);
             if (parts.length < 3) {
-                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId;secret;userNameAttribute;displayName;allowLogout): " + discoveryEntry);
+                LOG.warn("Ignoring malformed" + PROVIDER_PREFIX + "entry (expected name;issuerUri;clientId;secret;userNameAttribute;displayName;disableLogout): " + discoveryEntry);
                 continue;
             }
 
